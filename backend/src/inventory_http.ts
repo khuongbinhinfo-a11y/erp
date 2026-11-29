@@ -41,7 +41,7 @@ function fail(res:ServerResponse,status:number,code:string,id:string,origin?:str
   CONFIRMED_MANUAL_ORDER_REQUIRED:"Chỉ xuất trực tiếp cho đơn MANUAL đã xác nhận đúng kho.",
   ISSUE_EXCEEDS_ORDER_LINE:"Số xuất vượt lượng còn lại trên đơn.",
   INSUFFICIENT_AVAILABLE_STOCK:"Tồn khả dụng không đủ. Vui lòng nhập kho hoặc giảm số xuất.",
-  REVISION_CONFLICT:"Đơn hàng đã thay đổi trong lúc lập phiếu. Hãy tải lại đơn trước khi xuất.",
+  REVISION_CONFLICT:"Thông tin đã thay đổi trên máy chủ. Hãy tải lại trước khi lưu hoặc xuất.",
   IDEMPOTENCY_CONFLICT:"Lệnh xuất kho đã dùng với nội dung khác. Hãy đối soát chứng từ trước khi thử lại.",
   ORDER_ALREADY_EXECUTING:"Đơn đang giao hoặc đã xử lý xong, không thể xuất kho lần này.",
   STOCK_CLASSIFIED_IN_OTHER_SCOPE:"Hàng đã phân lô/vị trí khác. Hãy chọn đúng nguồn hàng để xuất.",
@@ -59,7 +59,6 @@ function fail(res:ServerResponse,status:number,code:string,id:string,origin?:str
   LOT_NO_CHANGE:"Hạn sử dụng mới trùng hạn hiện tại.",
   REASON_REQUIRED:"Cần nhập lý do điều chỉnh ít nhất 3 ký tự.",
   INVALID_MANAGE_FLAG:"Bộ lọc quản lý lô/vị trí không hợp lệ.",
-  REVISION_CONFLICT:"Thông tin đã thay đổi trên máy chủ. Tải lại trước khi lưu.",
  } as Record<string,string>)[code]??(code==="ORDER_DIRECT_ISSUE_ONLY"
   ?"Đơn giao thủ công hoặc tại quầy không giữ hàng theo chuyến.":status===401?"Phiên đăng nhập không hợp lệ":
   status===403?"Bạn không có quyền trên kho này.":
