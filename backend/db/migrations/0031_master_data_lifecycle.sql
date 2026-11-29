@@ -47,3 +47,35 @@ CREATE INDEX inventory_lot_metadata_correction_lot
 CREATE TRIGGER inventory_lot_metadata_correction_immutable
  BEFORE UPDATE OR DELETE ON inventory_lot_metadata_correction
  FOR EACH ROW EXECUTE FUNCTION erp_t3b_immutable();
+
+-- The same rule must protect import/CSV and non-HTTP writes, not just the form.
+CREATE FUNCTION erp_active_unit_for_sku() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.active AND NOT EXISTS(
+    SELECT 1 FROM catalog_unit u WHERE u.installation_id=NEW.installation_id
+      AND u.branch_id=NEW.branch_id AND u.product_id=NEW.product_id
+      AND u.unit_code=NEW.unit_code AND u.active
+ ) THEN
+   RAISE EXCEPTION 'ACTIVE_SKU_REQUIRES_ACTIVE_UNIT' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER catalog_sku_active_unit_guard
+ BEFORE INSERT OR UPDATE OF active,unit_code,product_id ON catalog_sell_sku
+ FOR EACH ROW EXECUTE FUNCTION erp_active_unit_for_sku();
+CREATE FUNCTION erp_unit_retirement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF OLD.active AND NOT NEW.active AND EXISTS(
+   SELECT 1 FROM catalog_sell_sku s
+   WHERE s.installation_id=OLD.installation_id AND s.branch_id=OLD.branch_id
+    AND s.product_id=OLD.product_id AND s.unit_code=OLD.unit_code AND s.active
+ ) THEN
+  RAISE EXCEPTION 'ACTIVE_SKU_STILL_USES_UNIT' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER catalog_unit_retirement_guard
+ BEFORE UPDATE OF active ON catalog_unit
+ FOR EACH ROW EXECUTE FUNCTION erp_unit_retirement_guard();
