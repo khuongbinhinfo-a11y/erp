@@ -33,6 +33,7 @@ jobs:
           node --check backend/scripts/b1-production-migration.mjs
           node --check backend/scripts/r1-production-migration.mjs
           node --check backend/scripts/t6-0023-codespaces-migration.mjs
+          node --check backend/scripts/md-0031-codespaces-migration.mjs
            node --check backend/scripts/t3b-0024-codespaces-migration.mjs
           node --check backend/scripts/t3c-0025-codespaces-migration.mjs
            if (cd backend && node --experimental-strip-types scripts/t3b-0024-codespaces-migration.mjs --check >/tmp/erp-t3b-operator-negative.log 2>&1); then

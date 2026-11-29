@@ -388,8 +388,6 @@ function attestPrimaryMainSha(e, sha){
  catch{fail("PRIMARY_MAIN_READBACK_FAILED");}
  checkPrimaryMainSha(branch?.commit?.sha,sha);
 }
-/// Eight append-only fact tables and exactly 18 enabled T5-D triggers
-/// are mandatory. A post-apply check must not reject new production facts.
 /** 0031 adds one journal, three lifecycle guards and 11 directory columns.
  * Fresh-restored target must contain no correction rows before migration. */
 export function assertMdSchemaState(row,empty=false){
