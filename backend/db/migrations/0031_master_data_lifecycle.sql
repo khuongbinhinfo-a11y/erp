@@ -54,7 +54,7 @@ BEGIN
  IF NEW.active AND NOT EXISTS(
     SELECT 1 FROM catalog_unit u WHERE u.installation_id=NEW.installation_id
       AND u.branch_id=NEW.branch_id AND u.product_id=NEW.product_id
-      AND u.unit_code=NEW.unit_code AND u.active
+      AND u.unit_code=NEW.unit_code AND u.active FOR SHARE
  ) THEN
    RAISE EXCEPTION 'ACTIVE_SKU_REQUIRES_ACTIVE_UNIT' USING ERRCODE='23514';
  END IF;
@@ -139,3 +139,26 @@ CREATE CONSTRAINT TRIGGER inventory_lot_correction_required
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
  WHEN (OLD.expiry_date IS DISTINCT FROM NEW.expiry_date)
  EXECUTE FUNCTION erp_t3b_lot_correction_required();
+-- Old R1 trigger blocked every UPDATE once any historical SKU referenced a
+-- conversion. Allow lifecycle columns only; keep identity and numeric factor
+-- permanently immutable, including when no active SKU remains.
+DROP TRIGGER catalog_unit_sku_immutability ON catalog_unit;
+CREATE FUNCTION erp_r1_canonical_unit_lifecycle_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='DELETE' THEN
+  RAISE EXCEPTION 'Unit conversions cannot be deleted' USING ERRCODE='23514';
+ END IF;
+ IF (NEW.installation_id,NEW.branch_id,NEW.product_id,NEW.unit_code,NEW.to_base)
+    IS DISTINCT FROM
+    (OLD.installation_id,OLD.branch_id,OLD.product_id,OLD.unit_code,OLD.to_base) THEN
+  RAISE EXCEPTION 'Canonical unit identity/factor immutable' USING ERRCODE='23514';
+ END IF;
+ IF NEW.revision<>OLD.revision+1 THEN
+  RAISE EXCEPTION 'Canonical unit revision must increase by one' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER catalog_unit_sku_immutability
+ BEFORE UPDATE OR DELETE ON catalog_unit
+ FOR EACH ROW EXECUTE FUNCTION erp_r1_canonical_unit_lifecycle_guard();
