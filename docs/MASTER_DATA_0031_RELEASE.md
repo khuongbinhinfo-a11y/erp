@@ -13,3 +13,8 @@ Baseline: 0030 must already be the latest applied database migration. This is **
 - `--check` không yêu cầu backend maintenance, không backup, không apply migration.
 - Khi lỗi, operator chỉ in `ERP_MD_ERROR_MODE` và `PHASE` và SQLSTATE đã làm sạch, tuyệt đối không in lỗi driver thô, URL, tokens hoặc dữ liệu khách hàng.
 - Tài khoản owner phải phê duyệt riêng khi chuyển sang `--apply`; maintenance, backup mã hóa bền vững, restore rehearsal, reconciliation vẫn bắt buộc.
+
+## SQLSTATE 42883 khi `--check` tại READ_ONLY_BUSINESS_SIGNATURE (29/11/2026)
+- Đã đối chứng trên ERP-DB bằng một hàng dữ liệu tổng hợp: `to_jsonb(x) - ARRAY['revision']::text` có kiểu `jsonb`, không phù hợp với `hashtextextended(text,bigint)`.
+- Sửa operator: bắt buộc `(to_jsonb(x) - ARRAY['revision'])::text` trước khi đưa vào hàm hash; áp dụng cho cả hai phép đối soát XOR/SUM và toàn bộ các bảng có cột metadata mới.
+- Chỉ thay đổi toán tử đối soát **read-only**, không sửa SQL migration 0031 và không bỏ bớt chữ ký đối chiếu business rows.

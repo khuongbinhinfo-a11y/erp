@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {BASE,RELEASE,BUCKET_S3_NAME,checkVersions,assertExactOperatorMigrationFiles,
  assertMdSchemaState,preservedRowJsonExpression,checkPrimaryMainSha,checkOperator,
  canonicalRemote,assertT5dInventoryView,assertDeliveryGrantsPreserved,
- assertNotInterrupted,restoreContainerCleanupArgs,safeOperatorSqlstate} from "./md-0031-codespaces-migration.mjs";
+ assertNotInterrupted,restoreContainerCleanupArgs,safeOperatorSqlstate,
+ mdSignatureSqlForTable} from "./md-0031-codespaces-migration.mjs";
 
 test("MD 0031 operator pins exactly 30 prerequisites and no future migrations",()=>{
  assert.equal(BASE.length,30);
@@ -97,4 +98,24 @@ test("MD 0031 diagnostics expose only safe phase and SQLSTATE",()=>{
   "REHEARSE_ISOLATED_RESTORE","APPLY_PRODUCTION_0031","RECONCILE_PRODUCTION_0031"])
   assert.ok(script.includes('markPhase("'+stage+'")'),stage);
  assert.ok(script.includes('operatorMode=mode==="--apply"?"APPLY":"CHECK"'));
+});
+
+test("MD 0031: entire JSONB-minus expression must cast to text before hashtextextended (42883 regression)",()=>{
+ const renamed={
+  installation:["revision"],branch:["active","revision"],
+  warehouse:["active","revision"],inventory_storage_location:["revision"],
+  delivery_vehicle:["revision"],catalog_unit:["id","active","revision"],
+  inventory_product_lot:["revision"],
+ };
+ for(const [table,columns] of Object.entries(renamed)){
+  const sql=mdSignatureSqlForTable(table);
+  const value="(to_jsonb(x) - ARRAY["+columns.map(x=>"'"+x+"'").join(",")+"])::text";
+  assert.ok(sql.includes("hashtextextended("+value+",0)"),table+" xor");
+  assert.ok(sql.includes("hashtextextended("+value+",1)"),table+" sum");
+  assert.ok(!sql.includes("ARRAY["+columns.map(x=>"'"+x+"'").join(",")+"]::text"),table+" invalid precedence");
+ }
+ const ledger=mdSignatureSqlForTable("inventory_ledger");
+ assert.ok(ledger.includes("hashtextextended((to_jsonb(x))::text,0)"));
+ const grants=mdSignatureSqlForTable("role_permission");
+ assert.ok(grants.includes("WHERE NOT (permission_code=ANY($1::text[]))"));
 });
