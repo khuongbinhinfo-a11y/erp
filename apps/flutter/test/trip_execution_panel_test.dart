@@ -6,12 +6,26 @@ import 'package:http/testing.dart';
 import 'package:erp_distribution/ui/identity_client.dart';
 import 'package:erp_distribution/ui/trip_execution_panel.dart';
 import 'package:erp_distribution/ui/erp_tokens.dart';
+import 'package:erp_distribution/local/local_driver.dart';
+import 'package:erp_distribution/local/local_store.dart';
 
 const b='11111111-1111-4111-8111-111111111111';
 const w='22222222-2222-4222-8222-222222222222';
 const t='33333333-3333-4333-8333-333333333333';
 const o='44444444-4444-4444-8444-444444444444';
 const d='55555555-5555-4555-8555-555555555555';
+
+class _MemoryDriver implements AtomicLocalDriver{
+ final rows=<String,String>{};
+ @override Future<String?> read(String key)async=>rows[key];
+ @override Future<bool> compareAndSwap(String key,String? expected,String? next)async{
+  if(rows[key]!=expected)return false;
+  if(next==null)rows.remove(key);else rows[key]=next;
+  return true;
+ }
+ @override Future<void> write(String key,String value)async{rows[key]=value;}
+ @override Future<void> remove(String key)async{rows.remove(key);}
+}
 
 void main(){
  testWidgets('T5-D mobile detail is read-only, and cancelled execution sheets never post',
@@ -91,5 +105,73 @@ void main(){
   expect(find.text('Thu COD'),findsNothing);
   expect(find.text('Nhập trả'),findsOneWidget);
   expect(writes,0);
+ });
+
+ testWidgets('T5-D saved reschedule offers an explicit exact-key retry action',
+ (tester)async{
+  var recoveryReads=0,posts=0;
+  String? keySeen,timeSeen,revisionSeen;
+  final store=ErpLocalStore(_MemoryDriver());
+  const originalTime='2026-12-03T11:00:00.000Z';
+  const originalKey='saved-original-key';
+  final original=<String,dynamic>{
+   'branchId':b,'warehouseId':w,'tripId':t,'orderId':o,
+   'result':'RESCHEDULED','reasonCode':'CUSTOMER_ABSENT',
+   'rescheduledFor':originalTime,
+   'lines':[{'dispatchId':d,'sourceLine':1,'deliveredBase':'0'}],
+  };
+  const scope=LocalScope(origin:'https://erp.example.test',
+   installation:'install-test',actor:'driver',branch:b,warehouse:w);
+  await store.saveDeliveryPending(scope,t,{
+   'key':originalKey,'action':'attempt','revision':7,'body':original});
+  final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+   localStore:store,httpClient:MockClient((req)async{
+    if(req.method=='GET'&&req.url.path=='/v1/delivery/execution/read'){
+     return http.Response(jsonEncode({'execution':{
+      'tripId':t,'tripNo':'TG-001','revision':3,'status':'DEPARTED',
+      'driverId':d,'assignedDriver':true,'collections':[],'stops':[],
+     }}),200,headers:const {'content-type':'application/json'});
+    }
+    if(req.method=='POST'&&req.url.path=='/v1/delivery/execution/recovery'){
+     recoveryReads++;
+     return http.Response('{"receipt":null}',200,
+      headers:const {'content-type':'application/json'});
+    }
+    if(req.method=='POST'&&req.url.path=='/v1/delivery/execution/attempt'){
+     posts++;
+     keySeen=req.headers['idempotency-key'];
+     revisionSeen=req.headers['if-match'];
+     timeSeen=(jsonDecode(req.body) as Map)['rescheduledFor'] as String?;
+     return http.Response('{"id":"reschedule-confirmed"}',201,
+      headers:const {'content-type':'application/json'});
+    }
+    return http.Response('{}',404);
+   }));
+  addTearDown(client.dispose);
+  final session=IdentitySession(actorId:'driver',token:'test-token',
+   installationId:'install-test',
+   expiresAt:DateTime.now().add(const Duration(hours:2)),grants:[
+    IdentityGrant(roleId:'d',permission:'delivery.execute',branchId:b),
+    IdentityGrant(roleId:'r',permission:'inventory.read',branchId:b,warehouseId:w),
+   ]);
+  tester.view.physicalSize=const Size(420,900);
+  tester.view.devicePixelRatio=1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(MaterialApp(theme:erpTheme(touch:true),
+   home:Scaffold(body:SingleChildScrollView(child:TripExecutionPanel(
+    client:client,session:session,branchId:b,warehouseId:w,tripId:t)))));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('trip-execution-retry-pending')),findsOneWidget);
+  expect(posts,0);
+  await tester.tap(find.byKey(const ValueKey('trip-execution-retry-pending')));
+  await tester.pumpAndSettle();
+  expect(recoveryReads,1);
+  expect(posts,1);
+  expect(keySeen,originalKey);
+  expect(revisionSeen,'7');
+  expect(timeSeen,originalTime);
+  expect(await store.deliveryPending(scope,t),isNull);
+  expect(find.byKey(const ValueKey('trip-execution-retry-pending')),findsNothing);
  });
 }

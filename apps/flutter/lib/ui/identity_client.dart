@@ -988,6 +988,37 @@ class ErpIdentityClient {
       revision:revision,idempotencyKey:key);
     return r['receipt']==null?null:Map<String,dynamic>.from(r['receipt'] as Map);
   }
+  /// Only the original actor + installation + branch + warehouse can inspect
+  /// its durable trip intent. No token or PII leaves local storage on read.
+  Future<bool> hasDeliveryExecutionPending(IdentitySession session,{
+      required String branchId,required String warehouseId,
+      required String tripId})async{
+    final scope=localScope(session,branchId,warehouse:warehouseId),store=localStore;
+    if(scope==null||store==null)return false;
+    return await store.deliveryPending(scope,tripId)!=null;
+  }
+  /// The retry button reuses the saved body/revision/key verbatim, including
+  /// a RESCHEDULED timestamp chosen before a network failure. Every write
+  /// still checks current RBAC and performs server receipt lookup first.
+  Future<Map<String,dynamic>> retryDeliveryExecutionPending(
+      IdentitySession session,{
+      required String branchId,required String warehouseId,
+      required String tripId})async{
+    final scope=localScope(session,branchId,warehouse:warehouseId),store=localStore;
+    if(scope==null||store==null)
+      throw const ErpApiError(403,'Không có quyền đối soát lệnh giao hàng chờ.');
+    final saved=await store.deliveryPending(scope,tripId);
+    if(saved==null)
+      throw const ErpApiError(404,'Không có lệnh chờ cần đối soát.');
+    final action=saved['action'],revision=saved['revision'],body=saved['body'];
+    if(action is! String||revision is! int||body is! Map<String,dynamic>)
+      throw const ErpApiError(409,'Lệnh chờ không hợp lệ; chưa thể thực hiện lại.');
+    final original=Map<String,dynamic>.from(body);
+    if(original['branchId']!=branchId||original['warehouseId']!=warehouseId||
+      original['tripId']!=tripId)
+      throw const ErpApiError(409,'Lệnh chờ khác phạm vi chuyến giao.');
+    return deliveryExecutionWrite(session,action,original,revision);
+  }
   /// Pending attempt/payment survives restarts and account switch. The same
   /// trip cannot submit a different command until receipt reconciliation.
   Future<Map<String,dynamic>> deliveryExecutionWrite(IdentitySession session,

@@ -11,7 +11,7 @@ class TripExecutionPanel extends StatefulWidget{
 }
 class _TripExecutionPanelState extends State<TripExecutionPanel>{
  Map<String,dynamic>? execution;
- bool loading=true,busy=false;String? error;
+ bool loading=true,busy=false,pending=false;String? error;
  int epoch=0;
  bool has(String permission,{bool warehouse=false})=>widget.session.grants.any((g)=>
   g.permission==permission&&g.branchId==widget.branchId&&
@@ -28,11 +28,19 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   super.didUpdateWidget(old);
   if(old.tripId!=widget.tripId||old.branchId!=widget.branchId||
    old.warehouseId!=widget.warehouseId||old.session.actorId!=widget.session.actorId||
-   old.session.token!=widget.session.token){execution=null;_load();}
+   old.session.token!=widget.session.token){execution=null;pending=false;_load();}
  }
  Future<void> _load()async{
   final current=++epoch;
   if(mounted)setState((){loading=true;error=null;});
+  try{
+   final saved=await widget.client.hasDeliveryExecutionPending(widget.session,
+    branchId:widget.branchId,warehouseId:widget.warehouseId,tripId:widget.tripId);
+   if(mounted&&epoch==current)setState(()=>pending=saved);
+  }catch(_){
+   if(mounted&&epoch==current)setState((){pending=false;
+    error='Không đọc được lệnh chờ trên thiết bị. Chưa thể đối soát.';});
+  }
   try{
    final data=await widget.client.deliveryExecutionRead(widget.session,
     branchId:widget.branchId,warehouseId:widget.warehouseId,tripId:widget.tripId);
@@ -63,7 +71,40 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   }catch(_){
    if(mounted)setState(()=>error=
     'Chưa có xác nhận từ máy chủ. Tải lại điểm giao trước khi thử lại.');
-  }finally{if(mounted)setState(()=>busy=false);}
+  }finally{
+   try{
+    final saved=await widget.client.hasDeliveryExecutionPending(widget.session,
+     branchId:widget.branchId,warehouseId:widget.warehouseId,tripId:widget.tripId);
+    if(mounted)setState(()=>pending=saved);
+   }catch(_){/* Original pending intent stays on disk for explicit retry. */}
+   if(mounted)setState(()=>busy=false);
+  }
+ }
+ Future<void> _retryPending()async{
+  if(busy)return;
+  setState((){busy=true;error=null;});
+  try{
+   await widget.client.retryDeliveryExecutionPending(widget.session,
+    branchId:widget.branchId,warehouseId:widget.warehouseId,tripId:widget.tripId);
+   if(!mounted)return;
+   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+    content:Text('Đã xác nhận lệnh chờ trên máy chủ.')));
+   await _load();
+  }on ErpApiError catch(e){
+   if(mounted)setState(()=>error=e.status==424?
+    'Chưa xác minh được lần ghi trước. Giữ lệnh gốc và thử đối soát lại khi có mạng.':
+    e.message);
+  }catch(_){
+   if(mounted)setState(()=>error=
+    'Mất kết nối khi đối soát. Không tạo lệnh mới, lệnh cũ vẫn được giữ.');
+  }finally{
+   try{
+    final saved=await widget.client.hasDeliveryExecutionPending(widget.session,
+     branchId:widget.branchId,warehouseId:widget.warehouseId,tripId:widget.tripId);
+    if(mounted)setState(()=>pending=saved);
+   }catch(_){/* Do not claim a lost command was completed. */}
+   if(mounted)setState(()=>busy=false);
+  }
  }
  String _stamp(DateTime dt){
   final value=dt.toUtc().toIso8601String();
@@ -251,6 +292,11 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
      const Text('Thực thi giao hàng',style:TextStyle(fontWeight:FontWeight.w800,fontSize:16)),
      TextButton.icon(onPressed:busy||loading?null:_load,
       icon:const Icon(Icons.refresh,size:18),label:const Text('Đối chiếu')),
+     if(pending)OutlinedButton.icon(
+      key:const ValueKey('trip-execution-retry-pending'),
+      onPressed:busy||loading?null:_retryPending,
+      icon:const Icon(Icons.sync_problem_outlined,size:18),
+      label:const Text('Thử lại lệnh chờ')),
    ]),
    if(error!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),
     child:Text(error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
