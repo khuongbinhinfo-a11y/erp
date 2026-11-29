@@ -1,0 +1,388 @@
+name: ERP quality gates
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  backend:
+    name: backend-types-and-unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install backend development dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+      - name: Validate manual-only backup tools without credentials
+        run: |
+          set -euo pipefail
+          bash -n backend/scripts/backup-restore-gate.sh
+          node --check backend/scripts/reconcile-isolated-restore.mjs
+          node --check backend/scripts/db-cutover.mjs
+          node --check backend/scripts/db-cutover-resume.mjs
+          node --check backend/scripts/b1-production-migration.mjs
+          node --check backend/scripts/r1-production-migration.mjs
+          node --check backend/scripts/t6-0023-codespaces-migration.mjs
+           node --check backend/scripts/t3b-0024-codespaces-migration.mjs
+          node --check backend/scripts/t3c-0025-codespaces-migration.mjs
+           if (cd backend && node --experimental-strip-types scripts/t3b-0024-codespaces-migration.mjs --check >/tmp/erp-t3b-operator-negative.log 2>&1); then
+             echo 'T3-B Codespaces-only migration operator ran inside CI' >&2
+             exit 1
+           fi
+          # T3-C 0025 operator must reject unapproved CI, even in check-only mode.
+          if (cd backend && node --experimental-strip-types scripts/t3c-0025-codespaces-migration.mjs --check >/tmp/erp-t3c-operator-negative.log 2>&1); then
+            echo 'T3-C Codespaces-only migration operator ran inside CI' >&2
+            exit 1
+          fi
+          # Even the read-only Codespaces preflight must reject GitHub Actions.
+          if (cd backend && node --experimental-strip-types scripts/t6-0023-codespaces-migration.mjs --check               >/tmp/erp-t6-operator-negative.log 2>&1); then
+            echo 'T6 Codespaces-only migration operator ran inside CI' >&2
+            exit 1
+          fi
+          node --check backend/scripts/r1-maintenance.mjs
+          node --check backend/scripts/r1-resume-preflight.mjs
+          node --check backend/scripts/r1-target-preflight.mjs
+          # R1 production operator must not run outside an exact owner issue command.
+          if (cd backend && node --experimental-strip-types scripts/r1-production-migration.mjs               >/tmp/erp-r1-operator-negative.log 2>&1); then
+            echo 'R1 production operator unexpectedly ran without approval' >&2
+            exit 1
+          fi
+          node --check backend/scripts/b1-maintenance.mjs
+          node --check backend/scripts/b1-resume-preflight.mjs
+          node --check backend/scripts/db-cutover-maintenance.mjs
+          node --check backend/scripts/cutover-smoke.mjs
+          if env -u ERP_BACKUP_SOURCE_URL -u ERP_RESTORE_TARGET_URL -u ERP_BACKUP_STORE_URI \
+            -u ERP_BACKUP_AGE_RECIPIENT -u ERP_BACKUP_AGE_IDENTITY_FILE \
+            bash backend/scripts/backup-restore-gate.sh > /tmp/erp-backup-negative-test.log 2>&1; then
+            echo 'Backup operator script must refuse without protected credentials' >&2
+            exit 1
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate T2 publisher retry after partial R2 COMMIT (fake S3 only)
+        run: |
+          python3 -m py_compile apps/flutter/platform/prepare_native.py apps/flutter/platform/prepare_pwa.py apps/flutter/platform/publish_android_release.py
+          python3 -m pip install 'boto3>=1.36,<2'
+          python3 -m unittest discover -s apps/flutter/platform -p 'test_publish_android_release.py' -v
+          bash -n apps/flutter/platform/verify_android_signed.sh apps/flutter/platform/test_verify_android_signed.sh
+          bash apps/flutter/platform/test_verify_android_signed.sh
+      - name: Test canonical ERP login origins (browser entrypoint)
+        run: node --test apps/flutter/test/web_origin_guard.test.mjs
+      - name: Test GitHub OIDC R2 restricted upload gate
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_worker.mjs
+      - name: Test M3 Android 0.2.0 OIDC immutable R2 staging
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v2_worker.mjs
+      - name: Test M4 Android 0.3.0 OIDC immutable R2 staging
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v3_worker.mjs
+      - name: Test UX-B Android 0.4.0 OIDC immutable R2 staging
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v4_worker.mjs
+      - name: Unit-test ERP Android R2 v5 staging
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v5_worker.mjs
+      - name: Test T3-C Android R2 v6 OIDC immutable staging
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v6_worker.mjs
+      - name: Test T5-A Android R2 v7 OIDC immutable staging
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v7_worker.mjs
+      - name: Verify v8 immutable Android R2 OIDC stage worker
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v8_worker.mjs
+      - name: Verify v9 immutable Android R2 OIDC stage worker
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_v9_worker.mjs
+      - name: Test public APK exact-key read-only download gate
+        run: node --test apps/flutter/platform/test_erp_r2_download_worker.mjs
+      - name: Typecheck backend
+        working-directory: backend
+        run: npm run typecheck
+      - name: Compile backend
+        working-directory: backend
+        run: npm run build
+      - name: Test contract / deny-by-default
+        working-directory: backend
+        run: npm test
+  postgres-schema:
+    name: postgres-fresh-schema
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: erp_ci
+          POSTGRES_PASSWORD: erp_ci_local_only
+          POSTGRES_DB: erp_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U erp_ci -d erp_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://erp_ci:erp_ci_local_only@localhost:5432/erp_ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+      - name: Run transactional migration on ephemeral DB
+        working-directory: backend
+        env:
+          ERP_DB_MIGRATION_TARGET: ci
+        run: npm run db:migrate:ci
+      - name: Verify migration replay skips cleanly
+        working-directory: backend
+        env:
+          ERP_DB_MIGRATION_TARGET: ci
+        run: npm run db:migrate:ci
+      - name: Rehearse T5-D 0030 catalog view contract on real PostgreSQL 17
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          pg17_name="erp-t5d-view-pg17"
+          docker run -d --name "$pg17_name" \
+            -e POSTGRES_USER=erp_ci \
+            -e POSTGRES_PASSWORD=erp_ci_local_only \
+            -e POSTGRES_DB=erp_ci \
+            -p 127.0.0.1:55433:5432 postgres:17
+          trap 'docker rm -f "$pg17_name" >/dev/null 2>&1 || true' EXIT
+          ready=0
+          for attempt in $(seq 1 60); do
+            if docker exec "$pg17_name" pg_isready -U erp_ci -d erp_ci >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+          export ERP_DB_MIGRATION_TARGET=ci
+          export DATABASE_URL=postgresql://erp_ci:erp_ci_local_only@127.0.0.1:55433/erp_ci
+          npm run db:migrate:ci
+          node --experimental-strip-types --test scripts/t5d-0030-codespaces-migration.test.mjs
+
+      - name: Test atomic mutation receipts and audit on real ephemeral PostgreSQL
+        working-directory: backend
+        run: npm run test:integration
+      - name: Verify schema tables
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('installation','branch','warehouse','app_user','app_role','role_permission','user_role','schema_migrations','mutation_receipt','audit_event','user_role_warehouse','app_session','auth_event','auth_login_throttle','catalog_customer','catalog_supplier','catalog_product_group','catalog_product','catalog_unit','catalog_price_list','catalog_price_entry')" | grep -qx 21
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version IN ('0001_identity.sql','0002_mutation_control.sql','0003_warehouse_scope.sql','0004_auth_sessions.sql','0005_admin_revision_throttle.sql','0006_catalog.sql','0007_catalog_controls.sql')" | grep -qx 7
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('sales_order','sales_order_version','sales_order_line','sales_order_sequence')" | grep -qx 4
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version = '0008_sales_orders.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('catalog_sell_sku','catalog_sku_barcode','catalog_sales_channel','catalog_sku_price_rule')" | grep -qx 4
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0009_r1_catalog_pricing.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0010_r1_sales_price_snapshot.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0011_r3_inventory_ledger.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('inventory_ledger','inventory_reservation')" | grep -qx 2
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0012_r3_purchase_receipt.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('purchase_order_sequence','purchase_order','purchase_order_line','purchase_receipt','purchase_receipt_line')" | grep -qx 5
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0013_r3_transfer_in_transit.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('inventory_transfer','inventory_transfer_line','inventory_transfer_receipt','inventory_transfer_receipt_line')" | grep -qx 4
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0014_r3_stocktake.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('inventory_stocktake','inventory_stocktake_line','inventory_stocktake_count')" | grep -qx 3
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0015_r1_unit_dictionary.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='catalog_unit_definition'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='catalog_product_media'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0016_r1_product_media.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0017_r1a_customer_directories.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('catalog_customer_group','catalog_customer_region')" | grep -qx 2
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='catalog_customer' AND column_name IN ('customer_group_id','customer_region_id')" | grep -qx 2
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0018_r1c_price_list_assignment.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='catalog_price_list_assignment'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='catalog_price_list' AND column_name IN ('effective_from','effective_to','priority')" | grep -qx 3
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0019_p0_price_order_parity.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_name='catalog_sku_price_rule' AND column_name IN ('imported_gross_amount','imported_discount_rate')" | grep -qx 2
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations" | grep -qx 30
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('catalog_brand','catalog_product_category','catalog_customer_location')" | grep -qx 3
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0020_catalog_hierarchy_locations.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0021_t0_partial_reservation_policy.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0022_t1_sales_order_context.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0023_t6_pos_checkout.sql'" | grep -qx 1
+           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0024_t3b_manual_direct_issue.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0025_t3c_trip_preparation_dispatch.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0026_t5a_sales_execution.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0027_t5b_delivery_trip_planning.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0028_t5c_canonical_employee_driver.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0029_iaa_employee_access.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0030_t5d_trip_execution.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('delivery_trip_departure','delivery_trip_attempt','delivery_trip_attempt_line','delivery_trip_return','delivery_trip_return_line','delivery_cod_collection','delivery_cod_handover','delivery_cod_handover_line')" | grep -qx 8
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='org_employee' AND column_name='department'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_constraint WHERE conrelid='org_employee'::regclass AND conname='org_employee_department_length'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='org_employee'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('delivery_vehicle','delivery_driver','delivery_trip_counter','delivery_trip','delivery_trip_stop','delivery_trip_event')" | grep -qx 6
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN ('delivery_trip_header_guard','delivery_trip_stop_guard','delivery_trip_locked_order_guard','delivery_trip_event_immutable')" | grep -qx 4
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('sales_manual_return','sales_manual_return_line','sales_manual_delivery_line')" | grep -qx 3
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='payment_receipt' AND column_name='fulfillment_id'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('sales_trip_preparation','sales_trip_preparation_line','sales_trip_dispatch','sales_trip_dispatch_line')" | grep -qx 4
+           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('inventory_storage_location','inventory_product_lot','inventory_product_tracking','inventory_scope_assignment','sales_direct_issue','sales_direct_issue_line')" | grep -qx 6
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('retail_shift','sales_fulfillment','retail_checkout','customer_receivable_ledger','payment_receipt','payment_allocation','retail_return')" | grep -qx 7
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='inventory_guard_policy'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='inventory_reservation' AND column_name='backordered_base'" | grep -qx 1
+      - name: Rehearse pg_dump + pg_restore and reconcile fresh CI PostgreSQL only
+        env:
+          ERP_DB_MIGRATION_TARGET: ci
+        run: bash backend/scripts/ci-backup-restore.sh
+      - name: Test actual PostgreSQL-backed health and ready endpoints
+        working-directory: backend
+        run: |
+          npm run build
+          PORT=3147 npm start >/tmp/erp-ci-api.out 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" || true' EXIT
+          node --input-type=module -e '
+            for (let i = 0; i < 40; i++) {
+              try {
+                const [r, db] = await Promise.all([
+                  fetch("http://127.0.0.1:3147/health/ready"),
+                  fetch("http://127.0.0.1:3147/health"),
+                ]);
+                if (r.status === 200 && db.status === 200) process.exit(0);
+              } catch {}
+              await new Promise(resolve => setTimeout(resolve, 300));
+            }
+            process.exit(1);
+          '
+  compute-build:
+    name: prisma-compute-build-only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+      - name: Install Composer dependencies
+        working-directory: backend/deploy
+        run: npm install --no-audit --no-fund
+      - name: Typecheck Prisma Composer declarations
+        working-directory: backend/deploy
+        run: npm run typecheck
+      - name: Compile only; no deploy
+        working-directory: backend
+        run: |
+          npm run build:compute
+          test -s dist/compute.mjs
+  release-policy:
+    name: verify-db-isolation-and-ci-gated-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Compose never provisions a second DB and release gates on CI
+        run: |
+          set -euo pipefail
+          grep -q 'module("erp-backend"' backend/deploy/module.ts
+          grep -q 'envSecret("ERP_POSTGRES_URL")' backend/deploy/module.ts
+          # Production automatic deploy is OFF. Only the explicit owner-approved release can run.
+          test ! -e .github/workflows/prisma-compute-after-ci.yml
+          grep -q 'workflow_dispatch:' .github/workflows/prisma-compute-manual.yml
+          grep -q 'environment: production' .github/workflows/prisma-compute-manual.yml
+          grep -q "github.ref == 'refs/heads/main'" .github/workflows/prisma-compute-manual.yml
+          grep -q 'ERP quality gates' .github/workflows/prisma-compute-manual.yml
+          grep -q 'backend/scripts/smoke.mjs' .github/workflows/prisma-compute-manual.yml
+          grep -q 'group: erp-db-resume-operator-only' .github/workflows/erp-db-resume.yml
+          grep -q 'environment: production' .github/workflows/erp-b1-release.yml
+          grep -q 'ERP_B1_MIGRATE' .github/workflows/erp-b1-release.yml
+          grep -q 'backend/scripts/smoke.mjs' .github/workflows/erp-b1-release.yml
+          grep -q 'ERP_R1_RELEASE' .github/workflows/erp-r1-release.yml
+          grep -q 'environment: production' .github/workflows/erp-r1-release.yml
+          grep -q 'r1-production-migration.mjs' .github/workflows/erp-r1-release.yml
+          grep -q 'r1-maintenance.mjs freeze' .github/workflows/erp-r1-release.yml
+          grep -q 'r1-maintenance.mjs normal' .github/workflows/erp-r1-release.yml
+          grep -q 'ERP_R1_RESUME' .github/workflows/erp-r1-resume.yml
+          grep -q 'environment: production' .github/workflows/erp-r1-resume.yml
+          grep -q 'r1-resume-preflight.mjs' .github/workflows/erp-r1-resume.yml
+          grep -q 'r1-maintenance.mjs normal' .github/workflows/erp-r1-resume.yml
+          if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-r1-resume.yml; then exit 1; fi
+          grep -q 'rows.length!==10' backend/scripts/compute-target-preflight.mjs
+          grep -q 'backend/scripts/smoke.mjs' .github/workflows/erp-r1-release.yml
+          if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-r1-release.yml; then exit 1; fi
+          if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-b1-release.yml; then exit 1; fi
+          grep -q 'ERP_B1_RESUME' .github/workflows/erp-b1-resume.yml
+          grep -q 'environment: production' .github/workflows/erp-b1-resume.yml
+          grep -q 'b1-resume-preflight.mjs' .github/workflows/erp-b1-resume.yml
+          if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-b1-resume.yml; then exit 1; fi
+          if grep -Eq 'provision\(rawPostgres|provision\(postgres\(' backend/deploy/module.ts; then exit 1; fi
+          if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/prisma-compute-manual.yml; then exit 1; fi
+  flutter:
+    name: flutter-analyze-widget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.0'
+          cache: true
+      - name: Flutter pub get
+        working-directory: apps/flutter
+        run: flutter pub get
+      - name: Analyze
+        working-directory: apps/flutter
+        run: flutter analyze
+      - name: Widget tests
+        working-directory: apps/flutter
+        run: flutter test
+      - name: Build Flutter Web release (UI only)
+        working-directory: apps/flutter
+        run: bash build-vercel.sh
+
+  native-android:
+    name: flutter-android-native-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate ERP Android scaffold and compile native bridge
+        working-directory: apps/flutter
+        run: |
+          python3 platform/prepare_native.py android
+          flutter pub get
+          # Retry transient Maven Central 429/timeout without accepting a broken build.
+          for attempt in 1 2 3; do
+            if flutter build apk --debug; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+      # No debug APK artifact or production publication.
+  native-windows:
+    name: flutter-windows-native-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+          cache: true
+      - name: Generate ERP Windows scaffold and compile
+        working-directory: apps/flutter
+        run: |
+          python platform/prepare_native.py windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path build/windows/x64/runner/Release/erp_distribution.exe)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erp-windows-build
+          path: apps/flutter/build/windows/x64/runner/Release/
+          retention-days: 7
