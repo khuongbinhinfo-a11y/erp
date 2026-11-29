@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify release source and successful signed build
+      - name: Verify source and successful protected signed build (manual or CI-green main trigger)
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
@@ -63,7 +63,7 @@ jobs:
           [[ "$OWNER_APPROVAL" =~ ^https://github.com/khuongbinhinfo-a11y/erp/ ]]
           [[ "$UAT_EVIDENCE" =~ ^https://github.com/khuongbinhinfo-a11y/erp/ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > /tmp/erp-build.json
-          jq -e --arg sha "$APPROVED_SHA" '.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success" and .path == ".github/workflows/erp-android-release.yml"' /tmp/erp-build.json
+          jq -e --arg sha "$APPROVED_SHA" '.head_sha == $sha and .head_branch == "main" and (.event == "workflow_dispatch" or .event == "workflow_run") and .conclusion == "success" and .path == ".github/workflows/erp-android-release.yml"' /tmp/erp-build.json
           gh run download "$RUN_ID" -n erp-android-signed -D signed
           test "$(cat signed/commit.txt)" = "$APPROVED_SHA"
           (cd signed && sed 's|signed/||g' SHA256SUMS | sha256sum -c -)
