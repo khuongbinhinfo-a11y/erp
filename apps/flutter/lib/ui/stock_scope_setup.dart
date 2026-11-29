@@ -66,7 +66,7 @@ Future<void> showStockScopeSetup({
  }finally{lookup.dispose();}
  if(product==null||!context.mounted)return;
  final scopes=await client.inventoryStockScopes(token,
-   branchId:branchId,warehouseId:warehouseId,productId:product!);
+   branchId:branchId,warehouseId:warehouseId,productId:product!,manage:canManagePolicy);
  if(!context.mounted)return;
  final code=TextEditingController(),name=TextEditingController(),
   expiry=TextEditingController(),qty=TextEditingController();
