@@ -1,6 +1,6 @@
 name: ERP Android signed release
 on:
-  # v9 signed APK from CI-green main merge marker; latest.json remains protected by artifact verification and owner gate.
+  # v10 signed APK from CI-green main merge marker; latest.json remains protected by artifact verification and owner gate.
   workflow_run:
     workflows: ['ERP quality gates']
     types: [completed]
@@ -34,14 +34,14 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.conclusion == 'success' &&
-      contains(github.event.workflow_run.head_commit.message, '[erp-apk-v9]')))
+      contains(github.event.workflow_run.head_commit.message, '[erp-apk-v10]')))
     runs-on: ubuntu-latest
     environment: android-release
     env:
       GH_TOKEN: ${{ github.token }}
       APPROVED_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.approved_sha }}
-      BUILD_NUMBER: ${{ github.event_name == 'workflow_run' && '9' || inputs.build_number }}
-      VERSION_NAME: ${{ github.event_name == 'workflow_run' && '0.9.0' || inputs.version_name }}
+      BUILD_NUMBER: ${{ github.event_name == 'workflow_run' && '10' || inputs.build_number }}
+      VERSION_NAME: ${{ github.event_name == 'workflow_run' && '0.10.0' || inputs.version_name }}
     steps:
       - uses: actions/checkout@v4
         with:
