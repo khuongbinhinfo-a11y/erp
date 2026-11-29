@@ -47,7 +47,7 @@ RESTORE_URL="$restore_url" docker run --rm --network host --env RESTORE_URL --vo
 original_migrations="$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public.schema_migrations')"
 restored_migrations="$(psql "$restore_url" -v ON_ERROR_STOP=1 -Atc 'SELECT count(*) FROM public.schema_migrations')"
 if [[ "$original_migrations" != "$restored_migrations" ]]; then echo "CI restore migration count mismatched" >&2; exit 1; fi
-if [[ "$restored_migrations" != "30" ]]; then echo "CI restore expected 30 migrations, got $restored_migrations" >&2; exit 1; fi
+if [[ "$restored_migrations" != "31" ]]; then echo "CI restore expected 31 migrations, got $restored_migrations" >&2; exit 1; fi
 
 department_column="$(psql "$restore_url" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='org_employee' AND column_name='department'")"
 if [[ "$department_column" != "1" ]]; then echo "CI restore missing canonical staff department" >&2; exit 1; fi
