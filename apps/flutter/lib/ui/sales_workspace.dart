@@ -362,6 +362,10 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
   }
   Future<Map<String,dynamic>?> editForm({Map<String,dynamic>? order,bool copying=false,bool localDraft=false})async{
     final branch=branchId;if(branch==null)return null;
+    if(branches.any((x)=>x['id']==branch&&x['active']==false)){
+      inform('Chi nhánh đã ngừng hoạt động, không thể lập hoặc sửa đơn tại đây.',error:true);
+      return null;
+    }
     // Retail entry is a canonical order in pickup mode, not a payment or stock post.
     final retailNewOrder=widget.retailMode&&order==null&&!copying&&!localDraft;
     final formScope=_localScope,formToken=widget.session.token,formSession=widget.session;

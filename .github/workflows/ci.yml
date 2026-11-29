@@ -6,6 +6,11 @@ on:
     branches: [main]
 permissions:
   contents: read
+# Keep only the newest PR-head gates; every source change invalidates older
+# CI evidence. Main-branch checks are never cancelled by PR updates.
+concurrency:
+  group: erp-quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   backend:
     name: backend-types-and-unit
@@ -28,6 +33,7 @@ jobs:
           node --check backend/scripts/b1-production-migration.mjs
           node --check backend/scripts/r1-production-migration.mjs
           node --check backend/scripts/t6-0023-codespaces-migration.mjs
+          node --check backend/scripts/md-0031-codespaces-migration.mjs
            node --check backend/scripts/t3b-0024-codespaces-migration.mjs
           node --check backend/scripts/t3c-0025-codespaces-migration.mjs
            if (cd backend && node --experimental-strip-types scripts/t3b-0024-codespaces-migration.mjs --check >/tmp/erp-t3b-operator-negative.log 2>&1); then
@@ -197,7 +203,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='catalog_price_list' AND column_name IN ('effective_from','effective_to','priority')" | grep -qx 3
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations WHERE version='0019_p0_price_order_parity.sql'" | grep -qx 1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_name='catalog_sku_price_rule' AND column_name IN ('imported_gross_amount','imported_discount_rate')" | grep -qx 2
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations" | grep -qx 30
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM public.schema_migrations" | grep -qx 31
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('catalog_brand','catalog_product_category','catalog_customer_location')" | grep -qx 3
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0020_catalog_hierarchy_locations.sql'" | grep -qx 1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0021_t0_partial_reservation_policy.sql'" | grep -qx 1
@@ -210,6 +216,9 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0028_t5c_canonical_employee_driver.sql'" | grep -qx 1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0029_iaa_employee_access.sql'" | grep -qx 1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0030_t5d_trip_execution.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM schema_migrations WHERE version='0031_master_data_lifecycle.sql'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='inventory_lot_metadata_correction'" | grep -qx 1
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='catalog_unit' AND column_name IN ('id','active','revision')" | grep -qx 3
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('delivery_trip_departure','delivery_trip_attempt','delivery_trip_attempt_line','delivery_trip_return','delivery_trip_return_line','delivery_cod_collection','delivery_cod_handover','delivery_cod_handover_line')" | grep -qx 8
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='org_employee' AND column_name='department'" | grep -qx 1
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM pg_constraint WHERE conrelid='org_employee'::regclass AND conname='org_employee_department_length'" | grep -qx 1

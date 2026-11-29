@@ -180,4 +180,74 @@ void main(){
    expect(tester.takeException(),isNull);
  });
 
+ testWidgets('0031 owner can edit and retire branch with exact revision and idempotency', (tester)async{
+   const headers={'content-type':'application/json; charset=utf-8'};
+   final writes=<Map<String,dynamic>>[];
+   var active=true,revision=0,displayName='Công ty thử nghiệm';
+   final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+    httpClient:MockClient((req)async{
+     if(req.url.path=='/v1/admin/scopes'&&req.method=='GET'){
+       return http.Response(jsonEncode({
+         'branches':[{'id':branch,'name':'Chi nhánh chính','code':'MAIN',
+           'active':active,'revision':revision}],
+         'warehouses':[],'hasMoreBranches':false,'hasMoreWarehouses':false
+       }),200,headers:headers);
+     }
+     if(req.url.path=='/v1/admin/organization'&&req.method=='GET'){
+       return http.Response(jsonEncode({'organization':{
+         'code':'ERP','displayName':displayName,'revision':0
+       }}),200,headers:headers);
+     }
+     if(req.url.path=='/v1/admin/directory/branches/$branch'&&req.method=='PATCH'){
+       expect(req.headers['if-match'],revision.toString());
+       expect(req.headers['idempotency-key'],isNotEmpty);
+       final body=jsonDecode(req.body) as Map<String,dynamic>;
+       writes.add(body); active=body['active'] as bool;revision++;
+       return http.Response(jsonEncode({'resource':{
+         'id':branch,'name':body['name'],'code':'MAIN',
+         'active':active,'revision':revision
+       }}),200,headers:headers);
+     }
+     if(req.url.path=='/v1/admin/organization'&&req.method=='PATCH'){
+       expect(req.headers['if-match'],'0');
+       expect(req.headers['idempotency-key'],isNotEmpty);
+       final body=jsonDecode(req.body) as Map<String,dynamic>;
+       writes.add(body);displayName=body['displayName'] as String;
+       return http.Response(jsonEncode({'organization':{
+        'code':'ERP','displayName':displayName,'revision':1
+       }}),200,headers:headers);
+     }
+     throw StateError('Unexpected path ${req.method} ${req.url.path}');
+    }));
+   addTearDown(client.dispose);
+   tester.view.physicalSize=const Size(1100,850);
+   tester.view.devicePixelRatio=1;
+   addTearDown(tester.view.resetPhysicalSize);
+   addTearDown(tester.view.resetDevicePixelRatio);
+   final session=IdentitySession(actorId:actor,token:'owner-session',
+     expiresAt:DateTime.now().add(const Duration(hours:1)),
+     grants:const [IdentityGrant(roleId:'admin',permission:'identity.roles.manage')]);
+   await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(
+     child:OrgDirectoryWorkspace(client:client,session:session)))));
+   await tester.pumpAndSettle();
+   await tester.tap(find.byTooltip('Sửa / ngừng / mở lại chi nhánh'));
+   await tester.pumpAndSettle();
+   expect(find.text('Sửa chi nhánh'),findsOneWidget);
+   await tester.tap(find.byType(SwitchListTile).first);
+   await tester.pumpAndSettle();
+   await tester.tap(find.text('Lưu').last);
+   await tester.pumpAndSettle();
+   expect(writes.single['active'],false);
+   expect(find.textContaining('Đã ngừng'),findsWidgets);
+   await tester.tap(find.byTooltip('Sửa tên doanh nghiệp'));
+   await tester.pumpAndSettle();
+   expect(find.text('Sửa tên doanh nghiệp'),findsOneWidget);
+   await tester.enterText(find.byType(TextField).last,'Tên doanh nghiệp mới');
+   await tester.tap(find.text('Lưu').last);
+   await tester.pumpAndSettle();
+   expect(writes.last['displayName'],'Tên doanh nghiệp mới');
+   expect(find.text('Tên doanh nghiệp mới'),findsOneWidget);
+   expect(tester.takeException(),isNull);
+ });
+
 }

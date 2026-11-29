@@ -5,7 +5,7 @@ import { resolveSession } from "./auth.ts";
 import { hasPermission } from "./rbac.ts";
 import { executeMutation, MutationFault, type MutationContext } from "./mutation.ts";
 import { validIdempotencyKey } from "./contracts.ts";
-import { createLocation,createLot,setTrackingPolicy,assignStockScope,stockScopes,
+import { createLocation,createLot,updateLocation,correctLotExpiry,setTrackingPolicy,assignStockScope,stockScopes,
   directIssueHistory,directIssueTotals,reconcileManualIssues,issueManualStock,requireT3b,type DirectIssueItem } from "./direct_stock_issue.ts";
 import { tripWork,prepareTrip,dispatchTrip,type TripPrepareItem,type TripDispatchItem } from "./trip_fulfillment.ts";
 import { InventoryFault, validBaseQty, balance, balances, movements, reservations,
@@ -41,7 +41,7 @@ function fail(res:ServerResponse,status:number,code:string,id:string,origin?:str
   CONFIRMED_MANUAL_ORDER_REQUIRED:"Chỉ xuất trực tiếp cho đơn MANUAL đã xác nhận đúng kho.",
   ISSUE_EXCEEDS_ORDER_LINE:"Số xuất vượt lượng còn lại trên đơn.",
   INSUFFICIENT_AVAILABLE_STOCK:"Tồn khả dụng không đủ. Vui lòng nhập kho hoặc giảm số xuất.",
-  REVISION_CONFLICT:"Đơn hàng đã thay đổi trong lúc lập phiếu. Hãy tải lại đơn trước khi xuất.",
+  REVISION_CONFLICT:"Thông tin đã thay đổi trên máy chủ. Hãy tải lại trước khi lưu hoặc xuất.",
   IDEMPOTENCY_CONFLICT:"Lệnh xuất kho đã dùng với nội dung khác. Hãy đối soát chứng từ trước khi thử lại.",
   ORDER_ALREADY_EXECUTING:"Đơn đang giao hoặc đã xử lý xong, không thể xuất kho lần này.",
   STOCK_CLASSIFIED_IN_OTHER_SCOPE:"Hàng đã phân lô/vị trí khác. Hãy chọn đúng nguồn hàng để xuất.",
@@ -52,6 +52,13 @@ function fail(res:ServerResponse,status:number,code:string,id:string,origin?:str
   NEGATIVE_ISSUE_DENIED:"Nhân viên không có quyền xuất âm kho.",
   RELEASE_ORDER_HOLDS_FIRST:"Đơn còn giữ hàng. Cần giải phóng trước khi xuất trực tiếp.",
   INVENTORY_UNIQUE_CONFLICT:"Phát sinh xung đột ràng buộc chứng từ kho. Chưa thể xác nhận xuất kho; tải lại và đối soát trước khi thử lại.",
+  LOCATION_NOT_FOUND:"Không tìm thấy vị trí kho cần sửa.",
+  LOCATION_HAS_STOCK:"Vị trí vẫn còn tồn phân loại. Không thể ngừng sử dụng.",
+  LOT_NOT_FOUND:"Không tìm thấy lô sản phẩm cần điều chỉnh.",
+  LOT_USED_IN_OTHER_WAREHOUSE:"Lô đang dùng ở kho khác; cần quản trị đối chiếu trước khi chỉnh hạn.",
+  LOT_NO_CHANGE:"Hạn sử dụng mới trùng hạn hiện tại.",
+  REASON_REQUIRED:"Cần nhập lý do điều chỉnh ít nhất 3 ký tự.",
+  INVALID_MANAGE_FLAG:"Bộ lọc quản lý lô/vị trí không hợp lệ.",
  } as Record<string,string>)[code]??(code==="ORDER_DIRECT_ISSUE_ONLY"
   ?"Đơn giao thủ công hoặc tại quầy không giữ hàng theo chuyến.":status===401?"Phiên đăng nhập không hợp lệ":
   status===403?"Bạn không có quyền trên kho này.":
@@ -284,11 +291,17 @@ export async function handleInventoryHttp(req:IncomingMessage,res:ServerResponse
    const q=scope({branchId:url.searchParams.get("branchId"),
     warehouseId:url.searchParams.get("warehouseId")});
    const productId=uuid(url.searchParams.get("productId"));
+   const manage=url.searchParams.get("manage")==="true";
+   if(url.searchParams.has("manage")&&!["true","false"].includes(url.searchParams.get("manage")??""))
+     throw new InventoryFault(400,"INVALID_MANAGE_FLAG");
    const db=await pool.connect();
    try{
     if(!await hasPermission(db,{installationId:tenant,actorId,
       permission:"inventory.read",...q}))throw new InventoryFault(403,"INVENTORY_READ_DENIED");
-    send(res,200,{...await stockScopes(db,tenant,q,productId),requestId:id},id,cors);
+    if(manage&&!await hasPermission(db,{installationId:tenant,actorId,
+      permission:"inventory.policy.manage",...q}))
+      throw new InventoryFault(403,"INVENTORY_POLICY_DENIED");
+    send(res,200,{...await stockScopes(db,tenant,q,productId,manage),requestId:id},id,cors);
    }finally{db.release();}
    return;
   }
@@ -348,6 +361,43 @@ export async function handleInventoryHttp(req:IncomingMessage,res:ServerResponse
     authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,actorId:m.actorId,
       permission:"inventory.policy.manage",...q}),
     execute:(db,m)=>createLocation(db,m,q,code,name),
+   });
+   send(res,out.status,out.body,id,cors);return;
+  }
+  const locUpdate=/^\/v1\/inventory\/locations\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
+  if(req.method==="POST"&&locUpdate){
+   const v=await parseBody(req);
+   allowFields(v,["branchId","warehouseId","name","active"]);
+   const q=scope(v),locationId=uuid(locUpdate[1]);
+   const name=v.name===undefined?undefined:shortText(v.name,120);
+   if(v.active!==undefined&&typeof v.active!=="boolean")
+    throw new InventoryFault(400,"INVALID_ACTIVE");
+   if(name===undefined&&v.active===undefined)
+    throw new InventoryFault(400,"EMPTY_UPDATE");
+   const input={...(name===undefined?{}:{name}),
+    ...(v.active===undefined?{}:{active:v.active as boolean})};
+   const c=ctx(req,id,tenant,actorId,"inventory.location.update",
+    {...q,locationId,...input},false);
+   const out=await executeMutation(pool,c,{
+    authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,
+     actorId:m.actorId,permission:"inventory.policy.manage",...q}),
+    execute:(db,m)=>updateLocation(db,m,q,locationId,input)
+   });
+   send(res,out.status,out.body,id,cors);return;
+  }
+  const lotCorrection=/^\/v1\/inventory\/lots\/([0-9a-f-]{36})\/correct$/i.exec(url.pathname);
+  if(req.method==="POST"&&lotCorrection){
+   const v=await parseBody(req);
+   allowFields(v,["branchId","warehouseId","productId","expiryDate","reason"]);
+   const q=scope(v),lotId=uuid(lotCorrection[1]),productId=uuid(v.productId),
+    expiryDate=isoDate(v.expiryDate),reason=shortText(v.reason,500);
+   if(reason.length<3)throw new InventoryFault(400,"REASON_REQUIRED");
+   const c=ctx(req,id,tenant,actorId,"inventory.lot.correct",
+    {...q,lotId,productId,expiryDate,reason},false);
+   const out=await executeMutation(pool,c,{
+    authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,
+     actorId:m.actorId,permission:"inventory.policy.manage",...q}),
+    execute:(db,m)=>correctLotExpiry(db,m,q,productId,lotId,expiryDate,reason)
    });
    send(res,out.status,out.body,id,cors);return;
   }

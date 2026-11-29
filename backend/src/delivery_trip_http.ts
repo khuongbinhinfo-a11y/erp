@@ -6,7 +6,7 @@ import {hasPermission} from "./rbac.ts";
 import {userAccess} from "./identity_admin.ts";
 import {executeMutation,MutationFault,type MutationContext} from "./mutation.ts";
 import {DeliveryTripFault,tripResources,createResource,tripList,tripEligible,
- tripDetail,createTrip,assignOrders,removeOrders,reorder,transition,
+ tripDetail,createTrip,updateVehicle,assignOrders,removeOrders,reorder,transition,
  type TripScope} from "./delivery_trip.ts";
 import {employees,createEmployee,updateEmployee,linkDriver,linkExistingDriver} from "./delivery_employee.ts";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -80,7 +80,19 @@ function send(res:ServerResponse,status:number,data:unknown,rid:string,cors?:str
  res.end(status===204?undefined:JSON.stringify(data));
 }
 function fault(res:ServerResponse,status:number,code:string,rid:string,cors?:string){
- send(res,status,{error:{code},requestId:rid},rid,cors);
+ const messages:Record<string,string>={
+  VEHICLE_NOT_FOUND:"Không tìm thấy xe cần chỉnh sửa.",
+  VEHICLE_HAS_ACTIVE_TRIP:"Xe đang được phân công cho chuyến chưa hoàn tất. Hãy xử lý chuyến trước.",
+  VEHICLE_ACTIVE_INVALID:"Trạng thái xe phải là Hoạt động hoặc Đã ngừng.",
+  VEHICLE_UPDATE_EMPTY:"Hãy nhập thông tin cần thay đổi.",
+  REVISION_CONFLICT:"Xe đã được người khác chỉnh sửa. Hãy tải lại danh sách.",
+  BRANCH_INACTIVE:"Chi nhánh đang ngừng hoạt động.",
+  WAREHOUSE_INACTIVE:"Kho đang ngừng hoạt động.",
+ };
+ const message=messages[code]??(status===403?"Không có quyền quản lý tại chi nhánh/kho này.":
+  status===409?"Dữ liệu đã thay đổi. Hãy tải lại để đối chiếu.":
+  status===503?"Máy chủ giao nhận chưa sẵn sàng.":"Yêu cầu giao nhận không hợp lệ.");
+ send(res,status,{error:{code,message},requestId:rid},rid,cors);
 }
 async function permitted(db:PoolClient,t:string,actor:string,s:TripScope,write:boolean){
  const rights=write?["delivery.update","orders.read"]:["delivery.read","orders.read"];
@@ -188,6 +200,26 @@ export async function handleDeliveryTripHttp(req:IncomingMessage,res:ServerRespo
   }
   if(req.method!=="POST")reject("NOT_FOUND",404);
   const raw=await readBody(req),s=scope(raw);
+  const vehicleEdit=/^\/v1\/delivery\/vehicles\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
+  if(vehicleEdit){
+   only(raw,["branchId","warehouseId","name","licensePlate","active"]);
+   const vehicleId=id(vehicleEdit[1]);
+   if(raw.name===undefined&&raw.licensePlate===undefined&&raw.active===undefined)
+     reject("VEHICLE_UPDATE_EMPTY");
+   if(raw.active!==undefined&&typeof raw.active!=="boolean")
+     reject("VEHICLE_ACTIVE_INVALID");
+   const fields={
+     ...(raw.name!==undefined?{name:str(raw.name,120)}:{}),
+     ...(raw.licensePlate!==undefined?{licensePlate:str(raw.licensePlate,32)}:{}),
+     ...(raw.active!==undefined?{active:raw.active as boolean}:{})
+   };
+   const c=context(req,t,actor,rid,"delivery.vehicle.update",{...s,vehicleId,...fields});
+   const result=await executeMutation(pool,c,{
+     authorize:db=>permitted(db,t,actor!,s,true),
+     execute:(db,m)=>updateVehicle(db,m,s,vehicleId,fields)
+   });
+   send(res,result.status,result.body,rid,cors);return;
+  }
   const master=/^\/v1\/delivery\/(drivers|vehicles|employees)$/.exec(url.pathname);
   const employeeUpdate=/^\/v1\/delivery\/employees\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
   const legacyLink=/^\/v1\/delivery\/drivers\/([0-9a-f-]{36})\/link$/i.exec(url.pathname);

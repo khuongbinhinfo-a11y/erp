@@ -33,7 +33,7 @@ async function event(db:PoolClient,c:MutationContext,s:TripScope,id:string,type:
  [c.installationId,s.branchId,id,type,revision,count,c.actorId,c.requestId]);
 }
 export async function tripResources(db:PoolClient,t:string,s:TripScope,type:"drivers"|"vehicles",offset=0){
- if(type==="vehicles")return (await db.query(`SELECT id,code,name,active,
+ if(type==="vehicles")return (await db.query(`SELECT id,code,name,active,revision::integer,
   license_plate AS "licensePlate" FROM delivery_vehicle WHERE
   installation_id=$1 AND branch_id=$2 AND warehouse_id=$3
   ORDER BY active DESC,code LIMIT 200`,[t,s.branchId,s.warehouseId])).rows;
@@ -58,6 +58,37 @@ export async function createResource(db:PoolClient,c:MutationContext,s:TripScope
   VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,code,name,active`,
  [c.installationId,s.branchId,s.warehouseId,v.code,v.name,v.licensePlate,c.actorId]);
  return {status:201,body:{resource:q.rows[0]}};
+}
+/** Vehicle fields can change for future planning, but active assignments
+ * cannot lose their vehicle before delivery/returns are settled. */
+export async function updateVehicle(db:PoolClient,c:MutationContext,s:TripScope,
+ vehicleId:string,fields:{name?:string;licensePlate?:string;active?:boolean}){
+ const old=await db.query<{revision:string;active:boolean}>(`SELECT revision::text,active
+ FROM delivery_vehicle WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3
+ AND id=$4 FOR UPDATE`,[c.installationId,s.branchId,s.warehouseId,vehicleId]);
+ if(!old.rows[0])throw new DeliveryTripFault(404,"VEHICLE_NOT_FOUND");
+ requireRevision(c.expectedRevision,Number(old.rows[0].revision));
+ if(fields.active===false&&old.rows[0].active){
+  const active=await db.query(`SELECT 1 FROM delivery_trip t
+   WHERE t.installation_id=$1 AND t.branch_id=$2 AND t.warehouse_id=$3 AND t.vehicle_id=$4
+   AND t.status IN ('DRAFT','PLANNED','LOCKED')
+   AND (NOT EXISTS(SELECT 1 FROM delivery_trip_stop st WHERE st.installation_id=t.installation_id
+     AND st.branch_id=t.branch_id AND st.trip_id=t.id) OR EXISTS(
+     SELECT 1 FROM delivery_trip_stop st JOIN sales_order o
+      ON o.installation_id=st.installation_id AND o.branch_id=st.branch_id AND o.id=st.order_id
+     WHERE st.installation_id=t.installation_id AND st.branch_id=t.branch_id
+      AND st.trip_id=t.id AND o.delivery_status NOT IN ('DELIVERED','RETURNED')
+   )) LIMIT 1`,[c.installationId,s.branchId,s.warehouseId,vehicleId]);
+  if(active.rowCount)throw new DeliveryTripFault(409,"VEHICLE_HAS_ACTIVE_TRIP");
+ }
+ const r=await db.query(`UPDATE delivery_vehicle
+ SET name=COALESCE($5,name),license_plate=COALESCE($6,license_plate),
+ active=COALESCE($7,active),revision=revision+1
+ WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3 AND id=$4
+ RETURNING id,code,name,license_plate AS "licensePlate",active,revision::integer`,
+ [c.installationId,s.branchId,s.warehouseId,vehicleId,
+  fields.name??null,fields.licensePlate??null,fields.active??null]);
+ return {status:200,body:{resource:r.rows[0]}};
 }
 export async function tripList(db:PoolClient,t:string,s:TripScope,offset=0){
  return (await db.query(`SELECT t.id,t.trip_no AS "tripNo",t.status,t.revision::integer,

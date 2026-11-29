@@ -254,6 +254,67 @@ class _DeliveryTripWorkspaceState extends State<DeliveryTripWorkspace>{
    'code':code.trim(),'name':name.trim(),'licensePlate':plate.trim(),
   },0);
  }
+
+ Future<void> _editVehicle()async{
+  if(vehicles.isEmpty||busy)return;
+  String vehicleId=vehicles.first['id'].toString();
+  Map<String,dynamic> selected=vehicles.first;
+  String name=(selected['name']??'').toString();
+  String plate=(selected['licensePlate']??'').toString();
+  bool active=selected['active']!=false;
+  final change=await showDialog<Map<String,dynamic>>(context:context,
+    builder:(dialog)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+      title:const Text('Quản lý phương tiện'),
+      content:SizedBox(width:440,child:SingleChildScrollView(child:Column(
+        mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(
+          isExpanded:true,initialValue:vehicleId,
+          decoration:const InputDecoration(labelText:'Xe cần chỉnh sửa'),
+          items:vehicles.map((v)=>DropdownMenuItem(
+            value:v['id'].toString(),
+            child:Text("${v['code']} · ${v['name']} · ${v['active']==true?'Hoạt động':'Đã ngừng'}",
+              overflow:TextOverflow.ellipsis))).toList(),
+          onChanged:(v){
+            if(v==null)return;
+            refresh((){
+              vehicleId=v;
+              selected=vehicles.firstWhere((x)=>x['id']==v);
+              name=(selected['name']??'').toString();
+              plate=(selected['licensePlate']??'').toString();
+              active=selected['active']!=false;
+            });
+          }),
+        const SizedBox(height:12),
+        TextFormField(key:ValueKey('edit-vehicle-name-$vehicleId'),
+          initialValue:name,maxLength:120,
+          decoration:const InputDecoration(labelText:'Tên phương tiện'),
+          onChanged:(v)=>name=v),
+        TextFormField(key:ValueKey('edit-vehicle-plate-$vehicleId'),
+          initialValue:plate,maxLength:32,
+          decoration:const InputDecoration(labelText:'Biển số'),
+          onChanged:(v)=>plate=v),
+        SwitchListTile(contentPadding:EdgeInsets.zero,
+          title:const Text('Đang hoạt động'),value:active,
+          onChanged:(v)=>refresh(()=>active=v)),
+        const Text('Xe đang phân công cho chuyến chưa hoàn thành không được ngừng. Chứng từ cũ giữ nguyên ID xe.',
+          style:TextStyle(fontSize:12)),
+      ]))),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Hủy')),
+        FilledButton(onPressed:()=>Navigator.pop(dialog,{
+          'id':vehicleId,'revision':selected['revision'],
+          'name':name.trim(),'licensePlate':plate.trim(),'active':active,
+        }),child:const Text('Lưu thay đổi')),
+      ])));
+  if(change==null||!mounted)return;
+  if((change['name'] as String).isEmpty||(change['licensePlate'] as String).length<3){
+    setState(()=>error='Tên xe và biển số không hợp lệ.');return;
+  }
+  await _write('vehicles/${change['id']}/update',{
+    'name':change['name'],'licensePlate':change['licensePlate'],
+    'active':change['active'],
+  },(change['revision'] as num).toInt());
+ }
  Future<void> _linkLegacyDriver()async{
   final old=drivers.where((d)=>d['linkedEmployee']!=true).toList();
   final available=employees.where((e)=>
@@ -618,6 +679,8 @@ class _DeliveryTripWorkspaceState extends State<DeliveryTripWorkspace>{
         label:const Text('Liên kết tài xế cũ')),
       OutlinedButton.icon(onPressed:busy||!canManage?null:()=>_newResource(false),
        icon:const Icon(Icons.local_shipping_outlined),label:const Text('Thêm xe')),
+      OutlinedButton.icon(onPressed:busy||!canManage||vehicles.isEmpty?null:_editVehicle,
+       icon:const Icon(Icons.edit_outlined),label:const Text('Sửa / ngừng xe')),
       Text('${trips.length} chuyến · ${eligible.length} đơn sẵn sàng',
        style:TextStyle(color:p.muted)),
      ]),

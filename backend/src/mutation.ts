@@ -20,7 +20,7 @@ export type MutationHandlers = {
   /** All sensitive writes must use this same client; no independent pool queries. */
   execute: (client: PoolClient, context: MutationContext) => Promise<MutationResponse>;
 };
-export type MutationFaultCode = "INVALID_CONTEXT" | "FORBIDDEN" | "IDEMPOTENCY_CONFLICT" | "REVISION_CONFLICT";
+export type MutationFaultCode = "INVALID_CONTEXT" | "FORBIDDEN" | "IDEMPOTENCY_CONFLICT" | "REVISION_CONFLICT" | "BRANCH_INACTIVE" | "WAREHOUSE_INACTIVE_OR_WRONG_BRANCH";
 export class MutationFault extends Error {
   readonly code: MutationFaultCode;
   readonly httpStatus: number;
@@ -111,6 +111,46 @@ export async function executeMutation(
       }
       await client.query("COMMIT");
       return { status: prior.response_status, body: prior.response_body, replayed: true };
+    }
+    // New scoped business mutations cannot start under an inactive branch or
+    // warehouse. Check under the same transaction after receipt replay so
+    // read-before-retry of an already committed fact remains available.
+    const payload=context.payload&&typeof context.payload==="object"&&
+      !Array.isArray(context.payload)
+      ?context.payload as Record<string,unknown>:{};
+    const isDirectoryMaintenance=context.action.startsWith("org.")||
+      context.action.startsWith("identity.")||
+      ["inventory.location.update","inventory.lot.correct"].includes(context.action);
+    // Older populated migration fixtures (e.g. 0020 before upgrading to
+    // 0021) do not yet have active columns. The lifecycle guard activates
+    // strictly when schema 0031 has been applied, after receipt replay.
+    const lifecycleReady=!isDirectoryMaintenance&&(await client.query<{ready:boolean}>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version='0031_master_data_lifecycle.sql') AS ready"
+    )).rows[0]?.ready===true;
+    if(lifecycleReady){
+      if(typeof payload.branchId==="string"){
+        const branch=await client.query<{active:boolean}>(
+          "SELECT active FROM branch WHERE installation_id=$1 AND id=$2 FOR SHARE",
+          [context.installationId,payload.branchId]);
+        if(branch.rows[0]?.active!==true)
+          throw new MutationFault("BRANCH_INACTIVE",409);
+      }
+      // Order create/update stores the warehouse under shipping, whereas
+      // stock/delivery commands carry warehouseId at the top level.
+      const shipping=payload.shipping&&typeof payload.shipping==="object"&&
+        !Array.isArray(payload.shipping)
+        ?payload.shipping as Record<string,unknown>:{};
+      const warehouseIds=[payload.warehouseId,shipping.warehouseId]
+        .filter((id):id is string=>typeof id==="string");
+      for(const warehouseId of new Set(warehouseIds)){
+        const warehouse=await client.query<{active:boolean;branch_id:string}>(
+          "SELECT active,branch_id FROM warehouse WHERE installation_id=$1 AND id=$2 FOR SHARE",
+          [context.installationId,warehouseId]);
+        if(warehouse.rows[0]?.active!==true||
+           (typeof payload.branchId==="string"&&
+            warehouse.rows[0]?.branch_id!==payload.branchId))
+          throw new MutationFault("WAREHOUSE_INACTIVE_OR_WRONG_BRANCH",409);
+      }
     }
     const response = await handlers.execute(client, context);
     if (!Number.isInteger(response.status) || response.status < 200 || response.status > 299) {

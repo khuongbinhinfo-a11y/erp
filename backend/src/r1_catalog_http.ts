@@ -354,8 +354,9 @@ export function buildSkuTaxonomyFilters(scope?:{brandId?:string;groupId?:string;
 async function listing(db:PoolClient,t:string,b:string,kind:Kind,q:string,skuId?:string,
   scope?:{brandId?:string;groupId?:string;categoryId?:string;productId?:string;afterId?:string}){
  if(kind==="units"){
-  const r=await db.query(`SELECT u.product_id AS "productId",p.sku AS "productCode",
-    p.name AS "productName",u.unit_code AS "unitCode",u.to_base::text AS "toBase"
+  const r=await db.query(`SELECT u.id,u.product_id AS "productId",p.sku AS "productCode",
+    p.name AS "productName",u.unit_code AS "unitCode",u.to_base::text AS "toBase",
+    u.active,u.revision::integer
     FROM catalog_unit u JOIN catalog_product p ON p.installation_id=u.installation_id
       AND p.branch_id=u.branch_id AND p.id=u.product_id
     WHERE u.installation_id=$1 AND u.branch_id=$2
@@ -500,6 +501,50 @@ export async function handleR1Http(req:IncomingMessage,res:ServerResponse,
    });
    send(res,result.status,result.body,requestId,cors);
    return;
+  }
+
+  const unitPatch=/^\/v1\/catalog\/r1\/units\/([0-9a-f-]{36})$/i.exec(url.pathname);
+  if(unitPatch&&req.method==="PATCH"){
+   const unitId=id(unitPatch[1]),raw=await body(req);
+   keys(raw,["branchId","active","reason"]);
+   const branchId=id(raw.branchId),activeFlag=bool(raw.active);
+   const reason=raw.reason==null?null:label(raw.reason,500);
+   if(!activeFlag&&(!reason||reason.length<3))
+     throw new R1Error(400,"UNIT_DISABLE_REASON_REQUIRED");
+   const c=patchMutation(req,{installationId:t,actorId,requestId,
+    action:"r1.catalog.units.update",payload:{branchId,unitId,active:activeFlag,reason}});
+   const result=await executeMutation(pool,c,{
+    authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,
+      actorId:m.actorId,branchId,permission:"catalog.write"}),
+    execute:async db=>{
+     const found=await db.query<{revision:string;productId:string;unitCode:string;
+      baseUnit:string;active:boolean}>(`SELECT u.revision::text,u.product_id AS "productId",
+      u.unit_code AS "unitCode",p.base_unit AS "baseUnit",u.active
+      FROM catalog_unit u JOIN catalog_product p ON
+      p.installation_id=u.installation_id AND p.branch_id=u.branch_id AND p.id=u.product_id
+      WHERE u.installation_id=$1 AND u.branch_id=$2 AND u.id=$3 FOR UPDATE`,
+      [t,branchId,unitId]);
+     const current=found.rows[0];
+     if(!current)throw new R1Error(404,"UNIT_NOT_FOUND");
+     requireRevision(c.expectedRevision,Number(current.revision));
+     if(!activeFlag&&current.unitCode===current.baseUnit)
+       throw new R1Error(409,"BASE_UNIT_CANNOT_DISABLE");
+     if(!activeFlag){
+      const live=await db.query(`SELECT 1 FROM catalog_sell_sku
+       WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND
+       unit_code=$4 AND active LIMIT 1`,
+       [t,branchId,current.productId,current.unitCode]);
+      if(live.rowCount)throw new R1Error(409,"RETIRE_ACTIVE_SKU_FIRST");
+     }
+     const updated=await db.query(`UPDATE catalog_unit SET active=$4,revision=revision+1
+       WHERE installation_id=$1 AND branch_id=$2 AND id=$3
+       RETURNING id,product_id AS "productId",unit_code AS "unitCode",
+        to_base::text AS "toBase",active,revision::integer`,
+       [t,branchId,unitId,activeFlag]);
+     return {status:200,body:{resource:updated.rows[0],reason}};
+    }
+   });
+   send(res,result.status,result.body,requestId,cors);return;
   }
   const patchPath=/^\/v1\/catalog\/r1\/(skus|barcodes|channels)\/([0-9a-f-]{36})$/i.exec(url.pathname);
   if(patchPath&&req.method==="PATCH"){

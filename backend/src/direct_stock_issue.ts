@@ -34,7 +34,7 @@ export async function checkScope(db:PoolClient,t:string,s:WarehouseScope,p:strin
    [t,s.branchId,s.warehouseId,p]),
   locationId?db.query("SELECT 1 FROM inventory_storage_location WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3 AND id=$4 AND active",
    [t,s.branchId,s.warehouseId,locationId]):Promise.resolve(null),
-  lotId?db.query("SELECT 1 FROM inventory_product_lot WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND id=$4 AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE)",
+  lotId?db.query("SELECT 1 FROM inventory_product_lot WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND id=$4 AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE) FOR SHARE",
    [t,s.branchId,p,lotId]):Promise.resolve(null),
  ]);
  if((policy.rows[0]?.require_location&&!locationId)||
@@ -68,6 +68,61 @@ export async function createLot(db:PoolClient,c:MutationContext,s:WarehouseScope
   VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
   [c.installationId,s.branchId,productId,lotCode,expiryDate,c.actorId]);
  return {status:201,body:{id:r.rows[0]!.id,productId,lotCode,expiryDate}};
+}
+
+/** Audited mutable directory metadata, never a stock-ledger rewrite. */
+export async function updateLocation(db:PoolClient,c:MutationContext,s:WarehouseScope,
+ locationId:string,input:{name?:string;active?:boolean}){
+ await requireT3b(db);await locked(db,c.installationId,s);
+ const found=await db.query<{revision:string;active:boolean}>(`SELECT revision::text,active
+ FROM inventory_storage_location WHERE installation_id=$1 AND branch_id=$2
+ AND warehouse_id=$3 AND id=$4 FOR UPDATE`,
+ [c.installationId,s.branchId,s.warehouseId,locationId]);
+ if(!found.rows[0])throw new InventoryFault(404,"LOCATION_NOT_FOUND");
+ requireRevision(c.expectedRevision,Number(found.rows[0].revision));
+ if(input.active===false&&found.rows[0].active){
+  const balance=await db.query(`SELECT 1 FROM inventory_scope_balance
+   WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3
+    AND location_id=$4 AND quantity_base<>0 LIMIT 1`,
+   [c.installationId,s.branchId,s.warehouseId,locationId]);
+  if(balance.rowCount)throw new InventoryFault(409,"LOCATION_HAS_STOCK");
+ }
+ const changed=await db.query(`UPDATE inventory_storage_location
+ SET name=COALESCE($5,name),active=COALESCE($6,active),revision=revision+1
+ WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3 AND id=$4
+ RETURNING id,code,name,active,revision::integer`,
+ [c.installationId,s.branchId,s.warehouseId,locationId,
+  input.name??null,input.active??null]);
+ return {status:200,body:{resource:changed.rows[0]}};
+}
+/** HSD correction is recorded as a separate append-only provenance record.
+ * Lot number/product/physical stock and prior issued documents never change. */
+export async function correctLotExpiry(db:PoolClient,c:MutationContext,s:WarehouseScope,
+ productId:string,lotId:string,expiryDate:string|null,reason:string){
+ await requireT3b(db);await locked(db,c.installationId,s);
+ const old=await db.query<{revision:string;expiryDate:string|null}>(`
+ SELECT revision::text,expiry_date::text AS "expiryDate" FROM inventory_product_lot
+ WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND id=$4 FOR UPDATE`,
+ [c.installationId,s.branchId,productId,lotId]);
+ if(!old.rows[0])throw new InventoryFault(404,"LOT_NOT_FOUND");
+ requireRevision(c.expectedRevision,Number(old.rows[0].revision));
+ if(old.rows[0].expiryDate===expiryDate)throw new InventoryFault(400,"LOT_NO_CHANGE");
+ const other=await db.query(`SELECT 1 FROM inventory_scope_balance
+ WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND lot_id=$4
+ AND warehouse_id<>$5 AND quantity_base<>0 LIMIT 1`,
+ [c.installationId,s.branchId,productId,lotId,s.warehouseId]);
+ if(other.rowCount)throw new InventoryFault(409,"LOT_USED_IN_OTHER_WAREHOUSE");
+ await db.query(`UPDATE inventory_product_lot SET expiry_date=$5::date,revision=revision+1
+  WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND id=$4`,
+ [c.installationId,s.branchId,productId,lotId,expiryDate]);
+ const receipt=await db.query<{id:string}>(`INSERT INTO inventory_lot_metadata_correction
+ (installation_id,branch_id,lot_id,product_id,before_expiry_date,
+  after_expiry_date,reason,actor_id,request_id,revision)
+ VALUES($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10)
+ RETURNING id`,[c.installationId,s.branchId,lotId,productId,
+ old.rows[0].expiryDate,expiryDate,reason,c.actorId,c.requestId,c.expectedRevision+1]);
+ return {status:200,body:{lotId,productId,expiryDate,revision:c.expectedRevision+1,
+  correctionId:receipt.rows[0]!.id}};
 }
 export async function setTrackingPolicy(db:PoolClient,c:MutationContext,
  s:WarehouseScope,productId:string,requireLocation:boolean,requireLot:boolean){
@@ -113,14 +168,14 @@ export async function assignStockScope(db:PoolClient,c:MutationContext,input:Sco
 /** Returns all eligible lot/location choices, never silently truncates
  * source-critical stock selectors after 100 rows. The UI can search/filter
  * the complete result without inventing a stock fact. */
-export async function stockScopes(db:PoolClient,t:string,s:WarehouseScope,p:string){
+export async function stockScopes(db:PoolClient,t:string,s:WarehouseScope,p:string,manage=false){
  await requireT3b(db);
- const locations=await db.query(`SELECT id,code,name FROM inventory_storage_location
-  WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3 AND active
-  ORDER BY code`,[t,s.branchId,s.warehouseId]);
- const lots=await db.query(`SELECT id,lot_code AS "lotCode",expiry_date AS "expiryDate"
+ const locations=await db.query(`SELECT id,code,name,active,revision::integer FROM inventory_storage_location
+  WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3
+  ${manage?'':'AND active'} ORDER BY code`,[t,s.branchId,s.warehouseId]);
+ const lots=await db.query(`SELECT id,lot_code AS "lotCode",expiry_date AS "expiryDate",revision::integer
   FROM inventory_product_lot WHERE installation_id=$1 AND branch_id=$2
-  AND product_id=$3 AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE)
+  AND product_id=$3 ${manage?'':'AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE)'}
   ORDER BY expiry_date NULLS LAST,lot_code`,[t,s.branchId,p]);
  const scoped=await db.query(`SELECT location_id AS "locationId",lot_id AS "lotId",
   quantity_base::text AS "quantityBase" FROM inventory_scope_balance

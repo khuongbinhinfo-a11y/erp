@@ -123,7 +123,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     try{
       final value=await widget.client.salesCatalog(widget.session,'branches');
       if(!mounted||g!=_generation)return;
-      final allowed=value.items.where((b)=>widget.session.grants.any((p)=>
+      final allowed=value.items.where((b)=>b['active']!=false&&widget.session.grants.any((p)=>
         p.permission=='orders.create'&&(p.branchId==null||p.branchId==b['id']))).toList();
       setState((){_branches=allowed;_cached=value.cached;_loading=false;});
       if(allowed.isNotEmpty)await _loadBranch(allowed.first['id'] as String);
@@ -151,7 +151,8 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         widget.client.salesCatalog(widget.session,'customers',branchId:branch),
       ]);
       if(!mounted||g!=_generation)return;
-      final warehouses=(result[0] as ({List<Map<String,dynamic>> items,bool cached})).items;
+      final warehouses=(result[0] as ({List<Map<String,dynamic>> items,bool cached})).items
+        .where((w)=>w['active']!=false).toList();
       final lists=(result[1] as ({List<Map<String,dynamic>> items,bool cached})).items
         .where((p)=>p['active']!=false).toList();
       final settings=result[2] as Map<String,dynamic>;

@@ -24,7 +24,7 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   const dsn=new URL(connection!);dsn.pathname="/"+name;
   db=new Pool({connectionString:dsn.toString(),max:10,query_timeout:25000});
   db.on("error",()=>{});
-  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).applied.length,30);
+  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).applied.length,31);
   const password="t5d-"+randomUUID();
   const root=await bootstrapInstallation(db,{code:"t5d",displayName:"Delivery execution",
    adminLogin:"owner",adminPassword:password});

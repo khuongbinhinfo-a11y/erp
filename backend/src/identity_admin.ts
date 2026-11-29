@@ -71,10 +71,10 @@ export async function listScopes(db:PoolClient,installationId:string,actorId:str
   // Return a bounded page with a separate more flag for each collection.
   // Ordering by code + immutable ID prevents dropping equal-code rows.
   const a=await db.query(
-    "SELECT id,code,name FROM branch WHERE installation_id=$1 ORDER BY code,id LIMIT 101 OFFSET $2",
+    "SELECT id,code,name,active,revision::integer FROM branch WHERE installation_id=$1 ORDER BY code,id LIMIT 101 OFFSET $2",
     [installationId,offset]);
   const b=await db.query(
-    "SELECT id,branch_id AS \"branchId\",code,name FROM warehouse WHERE installation_id=$1 ORDER BY code,id LIMIT 101 OFFSET $2",
+    "SELECT id,branch_id AS \"branchId\",code,name,active,revision::integer FROM warehouse WHERE installation_id=$1 ORDER BY code,id LIMIT 101 OFFSET $2",
     [installationId,offset]);
   return {
     branches:a.rows.slice(0,100),warehouses:b.rows.slice(0,100),
@@ -85,8 +85,8 @@ export async function listScopes(db:PoolClient,installationId:string,actorId:str
 export async function readOrganization(db:PoolClient,installationId:string,actorId:string){
   if(!await hasPermission(db,{installationId,actorId,permission:"identity.roles.manage"}))
     throw new MutationFault("FORBIDDEN",403);
-  const found=await db.query<{code:string;displayName:string}>(
-    'SELECT code,display_name AS "displayName" FROM installation WHERE id=$1',
+  const found=await db.query<{code:string;displayName:string;revision:number}>(
+    'SELECT code,display_name AS "displayName",revision::integer FROM installation WHERE id=$1',
     [installationId]);
   if(!found.rows[0])throw new IdentityError(404,"NOT_FOUND");
   return found.rows[0];
@@ -101,10 +101,10 @@ export async function listPolicyScopes(db:PoolClient,installationId:string,actor
   const branchIds=[...new Set(grants.map(g=>g.branchId!))];
   const warehouseIds=[...new Set(grants.map(g=>g.warehouseId!))];
   const branches=await db.query(
-    "SELECT id,code,name FROM branch WHERE installation_id=$1 AND id=ANY($2::uuid[]) ORDER BY code,id LIMIT 101 OFFSET $3",
+    "SELECT id,code,name,active,revision::integer FROM branch WHERE installation_id=$1 AND id=ANY($2::uuid[]) ORDER BY code,id LIMIT 101 OFFSET $3",
     [installationId,branchIds,offset]);
   const warehouses=await db.query(
-    'SELECT id,branch_id AS "branchId",code,name FROM warehouse WHERE installation_id=$1 AND id=ANY($2::uuid[]) AND branch_id=ANY($3::uuid[]) ORDER BY code,id LIMIT 101 OFFSET $4',
+    'SELECT id,branch_id AS "branchId",code,name,active,revision::integer FROM warehouse WHERE installation_id=$1 AND id=ANY($2::uuid[]) AND branch_id=ANY($3::uuid[]) ORDER BY code,id LIMIT 101 OFFSET $4',
     [installationId,warehouseIds,branchIds,offset]);
   return {branches:branches.rows.slice(0,100),warehouses:warehouses.rows.slice(0,100),
     hasMoreBranches:branches.rows.length>100,hasMoreWarehouses:warehouses.rows.length>100};
