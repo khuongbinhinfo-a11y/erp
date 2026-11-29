@@ -64,7 +64,7 @@ jobs:
           # The signed source may be an ancestor of main after a download-Worker allowlist PR.
           # Release only if the Flutter application and native build identities are identical.
           git merge-base --is-ancestor "$APPROVED_SHA" "$GITHUB_SHA"
-          for path in apps/flutter/lib apps/flutter/pubspec.yaml apps/flutter/platform/prepare_native.py apps/flutter/platform/android; do
+          for path in apps/flutter/lib apps/flutter/assets apps/flutter/pubspec.yaml apps/flutter/platform/prepare_native.py apps/flutter/platform/android; do
             test "$(git rev-parse "$APPROVED_SHA:$path")" = "$(git rev-parse "$GITHUB_SHA:$path")"
           done
           [[ "$OWNER_APPROVAL" =~ ^https://github.com/khuongbinhinfo-a11y/erp/ ]]
