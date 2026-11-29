@@ -52,6 +52,14 @@ function fail(res:ServerResponse,status:number,code:string,id:string,origin?:str
   NEGATIVE_ISSUE_DENIED:"Nhân viên không có quyền xuất âm kho.",
   RELEASE_ORDER_HOLDS_FIRST:"Đơn còn giữ hàng. Cần giải phóng trước khi xuất trực tiếp.",
   INVENTORY_UNIQUE_CONFLICT:"Phát sinh xung đột ràng buộc chứng từ kho. Chưa thể xác nhận xuất kho; tải lại và đối soát trước khi thử lại.",
+  LOCATION_NOT_FOUND:"Không tìm thấy vị trí kho cần sửa.",
+  LOCATION_HAS_STOCK:"Vị trí vẫn còn tồn phân loại. Không thể ngừng sử dụng.",
+  LOT_NOT_FOUND:"Không tìm thấy lô sản phẩm cần điều chỉnh.",
+  LOT_USED_IN_OTHER_WAREHOUSE:"Lô đang dùng ở kho khác; cần quản trị đối chiếu trước khi chỉnh hạn.",
+  LOT_NO_CHANGE:"Hạn sử dụng mới trùng hạn hiện tại.",
+  REASON_REQUIRED:"Cần nhập lý do điều chỉnh ít nhất 3 ký tự.",
+  INVALID_MANAGE_FLAG:"Bộ lọc quản lý lô/vị trí không hợp lệ.",
+  REVISION_CONFLICT:"Thông tin đã thay đổi trên máy chủ. Tải lại trước khi lưu.",
  } as Record<string,string>)[code]??(code==="ORDER_DIRECT_ISSUE_ONLY"
   ?"Đơn giao thủ công hoặc tại quầy không giữ hàng theo chuyến.":status===401?"Phiên đăng nhập không hợp lệ":
   status===403?"Bạn không có quyền trên kho này.":

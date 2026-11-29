@@ -35,9 +35,21 @@ function send(res:ServerResponse,status:number,body:unknown,id:string,origin?:st
   res.end(withoutBody?"":JSON.stringify(body));
 }
 function fail(res:ServerResponse,status:number,code:string,id:string,origin?:string){
-  send(res,status,{error:{code,message:status===503?"Hệ thống danh tính chưa sẵn sàng":
+  const lifecycleMessages:Record<string,string>={
+    ACTIVE_WAREHOUSES_REMAIN:"Chi nhánh còn kho đang hoạt động. Hãy ngừng từng kho trước.",
+    WAREHOUSE_HAS_STOCK:"Kho vẫn còn tồn. Hãy kiểm tra và xử lý tồn trước khi ngừng.",
+    WAREHOUSE_HAS_OPEN_WORK:"Kho còn đơn, giữ hàng, chuyển kho, nhập hàng, ca bán hoặc chuyến giao chưa hoàn tất.",
+    BRANCH_INACTIVE:"Chi nhánh đang ngừng. Hãy mở lại chi nhánh trước khi mở kho.",
+    REVISION_CONFLICT:"Thông tin đã được người khác cập nhật. Hãy tải lại danh sách.",
+    IDEMPOTENCY_CONFLICT:"Yêu cầu có nội dung khác lần gửi trước. Hãy đối chiếu rồi thực hiện lại.",
+    INVALID_NAME:"Tên phải có từ 1 đến 160 ký tự.",
+    SCOPE_NOT_FOUND:"Không tìm thấy chi nhánh hoặc kho đang chọn.",
+    INSTALLATION_NOT_FOUND:"Không tìm thấy doanh nghiệp cần chỉnh sửa.",
+  };
+  const message=lifecycleMessages[code]??(status===503?"Hệ thống danh tính chưa sẵn sàng":
     status===401?"Đăng nhập không hợp lệ":status===403?"Không có quyền":
-    status===429?"Quá nhiều lần thử. Vui lòng thử lại sau":"Yêu cầu không hợp lệ",requestId:id}},id,origin);
+    status===429?"Quá nhiều lần thử. Vui lòng thử lại sau":"Yêu cầu không hợp lệ");
+  send(res,status,{error:{code,message,requestId:id}},id,origin);
 }
 async function readBody(req:IncomingMessage):Promise<Record<string,unknown>>{
   if(req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase()!=="application/json")

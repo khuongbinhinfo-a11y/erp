@@ -80,7 +80,19 @@ function send(res:ServerResponse,status:number,data:unknown,rid:string,cors?:str
  res.end(status===204?undefined:JSON.stringify(data));
 }
 function fault(res:ServerResponse,status:number,code:string,rid:string,cors?:string){
- send(res,status,{error:{code},requestId:rid},rid,cors);
+ const messages:Record<string,string>={
+  VEHICLE_NOT_FOUND:"Không tìm thấy xe cần chỉnh sửa.",
+  VEHICLE_HAS_ACTIVE_TRIP:"Xe đang được phân công cho chuyến chưa hoàn tất. Hãy xử lý chuyến trước.",
+  VEHICLE_ACTIVE_INVALID:"Trạng thái xe phải là Hoạt động hoặc Đã ngừng.",
+  VEHICLE_UPDATE_EMPTY:"Hãy nhập thông tin cần thay đổi.",
+  REVISION_CONFLICT:"Xe đã được người khác chỉnh sửa. Hãy tải lại danh sách.",
+  BRANCH_INACTIVE:"Chi nhánh đang ngừng hoạt động.",
+  WAREHOUSE_INACTIVE:"Kho đang ngừng hoạt động.",
+ };
+ const message=messages[code]??(status===403?"Không có quyền quản lý tại chi nhánh/kho này.":
+  status===409?"Dữ liệu đã thay đổi. Hãy tải lại để đối chiếu.":
+  status===503?"Máy chủ giao nhận chưa sẵn sàng.":"Yêu cầu giao nhận không hợp lệ.");
+ send(res,status,{error:{code,message},requestId:rid},rid,cors);
 }
 async function permitted(db:PoolClient,t:string,actor:string,s:TripScope,write:boolean){
  const rights=write?["delivery.update","orders.read"]:["delivery.read","orders.read"];
