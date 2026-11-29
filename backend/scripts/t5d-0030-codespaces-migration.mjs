@@ -362,6 +362,37 @@ export function assertT5dSchemaState(row,empty=false){
     (empty&&row.new_rows!=="0"))
    fail("T5D_SCHEMA_RECONCILIATION_FAILED");
 }
+// Validate the materialized inventory contract, not merely 0030's new tables.
+// Physical lot/location availability relies on this exact five-source view.
+export function assertT5dInventoryView(row){
+ const columns="installation_id,branch_id,warehouse_id,product_id,location_id,lot_id,quantity_base";
+ if(!row||row.kind!=="v"||row.columns!==columns||
+    row.quantity_type!=="numeric(24,6)"||typeof row.definition!=="string")
+   fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
+ const definition=row.definition.toLowerCase().replace(/\s+/g," ");
+ const sources=["inventory_scope_assignment","sales_direct_issue_line",
+  "sales_trip_dispatch_line","sales_manual_return_line",
+  "delivery_trip_return_line","delivery_trip_return","delivery_trip"];
+ if(sources.some(name=>!new RegExp("\\b"+name+"\\b").test(definition))||
+    (definition.match(/\bunion\s+all\b/g)||[]).length!==4||
+    !/\bsum\s*\(/.test(definition)||!/\bgroup\s+by\b/.test(definition)||
+    (definition.match(/-\s*\(?\s*[a-z_]\w*\."?quantity_base"?\b/g)||[]).length!==2)
+   fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
+}
+async function verifyT5dInventoryView(pool){
+ const result=await pool.query(`SELECT c.relkind AS kind,
+  (SELECT string_agg(a.attname,',' ORDER BY a.attnum)
+   FROM pg_attribute a WHERE a.attrelid=c.oid
+    AND a.attnum>0 AND NOT a.attisdropped) AS columns,
+  (SELECT format_type(a.atttypid,a.atttypmod) FROM pg_attribute a
+   WHERE a.attrelid=c.oid AND a.attname='quantity_base'
+    AND a.attnum>0 AND NOT a.attisdropped) AS quantity_type,
+  pg_get_viewdef(c.oid,true) AS definition
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relname='inventory_scope_balance'`);
+ assertT5dInventoryView(result.rows[0]);
+}
+
 async function verifyT5dSchema(pool,empty=false){
  const result=await pool.query(`SELECT
   (SELECT count(*)::text FROM information_schema.tables
@@ -383,6 +414,7 @@ async function verifyT5dSchema(pool,empty=false){
    (SELECT count(*) FROM delivery_cod_handover)+
    (SELECT count(*) FROM delivery_cod_handover_line))::text AS new_rows`,[REQUIRED_NEW]);
  assertT5dSchemaState(result.rows[0],empty);
+ await verifyT5dInventoryView(pool);
 }
 async function main(mode){
  const e=process.env;

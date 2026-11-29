@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {BASE,RELEASE,BUCKET_S3_NAME,checkVersions,assertExactOperatorMigrationFiles,
  assertT5dSchemaState,preservedRowJsonExpression,checkPrimaryMainSha,
- checkOperator,canonicalRemote,verifyOverrideGrants} from "./t5d-0030-codespaces-migration.mjs";
+ checkOperator,canonicalRemote,verifyOverrideGrants,assertT5dInventoryView} from "./t5d-0030-codespaces-migration.mjs";
 
 test("T5-D operator pins exactly 29 migrations before 0030",()=>{
  assert.equal(BASE.length,29);
@@ -28,6 +28,36 @@ test("T5-D checks eight tables, 18 enabled triggers and TRIP mode",()=>{
  assert.equal(preservedRowJsonExpression("sales_fulfillment"),"to_jsonb(x)");
  assert.equal(preservedRowJsonExpression("payment_receipt"),"to_jsonb(x)");
 });
+test("T5-D stock view is verified during schema, restore and already-applied checks",()=>{
+ const script=readFileSync(new URL("./t5d-0030-codespaces-migration.mjs",import.meta.url),"utf8");
+ assert.match(script,/async function verifyT5dSchema\(pool,empty=false\)[\s\S]*?await verifyT5dInventoryView\(pool\)/);
+ const original={
+  kind:"v",
+  columns:"installation_id,branch_id,warehouse_id,product_id,location_id,lot_id,quantity_base",
+  quantity_type:"numeric(24,6)",
+  definition:`SELECT sum(facts.delta) FROM (
+   SELECT a.quantity_base FROM inventory_scope_assignment a
+   UNION ALL SELECT - l.quantity_base FROM sales_direct_issue_line l
+   UNION ALL SELECT - l.quantity_base FROM sales_trip_dispatch_line l
+   UNION ALL SELECT l.quantity_base FROM sales_manual_return_line l
+   UNION ALL SELECT l.quantity_base FROM delivery_trip_return_line l
+     JOIN delivery_trip_return d ON TRUE JOIN delivery_trip t ON TRUE
+   ) facts GROUP BY facts.product_id`
+ };
+ assert.doesNotThrow(()=>assertT5dInventoryView(original));
+ const cases=[
+  {...original,kind:"r"},
+  {...original,columns:"installation_id,quantity_base"},
+  {...original,quantity_type:"numeric(20,0)"},
+  {...original,definition:original.definition.replace("delivery_trip_return_line","sales_manual_return_line")},
+  {...original,definition:original.definition.replace("UNION ALL","UNION")},
+  {...original,definition:original.definition.replace("- l.quantity_base","l.quantity_base")},
+  null
+ ];
+ for(const invalid of cases)
+  assert.throws(()=>assertT5dInventoryView(invalid),/VIEW_DRIFT/);
+});
+
 test("T5-D only permits authenticated primary main and separate 0030 owner approval",()=>{
  const sha="a".repeat(40),e={
   CODESPACES:"true",CODESPACE_NAME:"example-branch",
