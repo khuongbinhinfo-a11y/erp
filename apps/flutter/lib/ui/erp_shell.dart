@@ -5,6 +5,7 @@ import 'erp_tokens.dart';
 import 'erp_navigation_ui.dart';
 import 'company_workspace.dart';
 import 'delivery_trip_workspace.dart';
+import 'driver_trip_workspace.dart';
 import 'retail_pos_workspace.dart';
 import 'pos_window_stub.dart' if (dart.library.js_interop) 'pos_window_web.dart';
 import 'admin_workspace.dart';
@@ -45,6 +46,7 @@ class _ErpShellState extends State<ErpShell> {
   int selected = 0;
   late List<int> visibleModules;
   bool collapsed = false;
+  bool _deliveryDriverMode=false;
   bool showIntroToast = true;
   bool companyNavigationLocked = false;
   String? _checkedUpdateSession;
@@ -95,8 +97,10 @@ class _ErpShellState extends State<ErpShell> {
   void didUpdateWidget(covariant ErpShell oldWidget){
     super.didUpdateWidget(oldWidget);
     if(oldWidget.session?.token!=widget.session?.token||
+       oldWidget.session?.actorId!=widget.session?.actorId||
        oldWidget.previewOnly!=widget.previewOnly){
       companyNavigationLocked=false;
+      _deliveryDriverMode=false;
       _scopeSession=null;
     }
     if(oldWidget.session!=widget.session||oldWidget.previewOnly!=widget.previewOnly){
@@ -338,10 +342,32 @@ class _ErpShellState extends State<ErpShell> {
         session: activeSession,onDirectoryChanged:_refreshDirectorySession);
     } else if(selected==4&&!widget.previewOnly&&
         widget.client!=null&&activeSession!=null){
-      // Share the canonical trip backend and UI with Công Ty → Giao nhận.
-      content=SingleChildScrollView(child:DeliveryTripWorkspace(
-        key:const ValueKey('erp-delivery-canonical'),
-        client:widget.client!,session:activeSession!));
+      // The same actor may dispatch branch A and drive an assigned trip in B.
+      // Never collapse their distinct scoped capabilities into one UI mode.
+      final canDispatch=erpCanDispatchTrips(activeSession!.grants);
+      final canDrive=erpCanExecuteAssignedTrips(activeSession!.grants);
+      final showDriver=canDrive&&(!canDispatch||_deliveryDriverMode);
+      content=SingleChildScrollView(child:Column(
+        crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        if(canDispatch&&canDrive)Padding(
+          padding:const EdgeInsets.fromLTRB(16,12,16,0),
+          child:Wrap(spacing:8,runSpacing:8,children:[
+            OutlinedButton.icon(key:const ValueKey('erp-delivery-dispatcher-mode'),
+              onPressed:showDriver?()=>setState(()=>_deliveryDriverMode=false):null,
+              icon:const Icon(Icons.route_outlined),
+              label:const Text('Điều phối chuyến')),
+            OutlinedButton.icon(key:const ValueKey('erp-delivery-driver-mode'),
+              onPressed:showDriver?null:()=>setState(()=>_deliveryDriverMode=true),
+              icon:const Icon(Icons.local_shipping_outlined),
+              label:const Text('Chuyến của tôi')),
+          ])),
+        if(showDriver)DriverTripWorkspace(
+          key:const ValueKey('erp-driver-canonical'),
+          client:widget.client!,session:activeSession!)
+        else DeliveryTripWorkspace(
+          key:const ValueKey('erp-delivery-canonical'),
+          client:widget.client!,session:activeSession!),
+      ]));
     } else if(selected==3){
       // Dedicated supermarket-style POS surface: no distribution order list
       // or order form is mounted in the Bán Lẻ module.
@@ -374,7 +400,7 @@ class _ErpShellState extends State<ErpShell> {
       1=>false, // MCP integration has no independent released UI
       2=>allowed('identity.')||grants.any((g)=>g.permission=='inventory.policy.manage'&&g.warehouseId!=null),
       3=>allowed('orders.create'),
-      4=>erpCanDispatchTrips(grants),
+      4=>erpCanDispatchTrips(grants)||erpCanExecuteAssignedTrips(grants),
       5=>false, // Ordering entry is not a released workflow
       _=>false,
     };

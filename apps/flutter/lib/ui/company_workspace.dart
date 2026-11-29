@@ -76,6 +76,15 @@ bool erpCanDispatchTrips(List<IdentityGrant> grants){
   return grants.any((g)=>g.permission=='inventory.read'&&g.warehouseId!=null&&
     delivery.contains(g.branchId)&&orders.contains(g.branchId));
 }
+/// An assigned driver can open only the delivery module if both execution
+/// and inventory-read grants refer to the same branch and a scoped warehouse.
+/// Actual trip assignment is checked by the server, never inferred from RBAC.
+bool erpCanExecuteAssignedTrips(List<IdentityGrant> grants){
+  final executeBranches=grants.where((g)=>g.permission=='delivery.execute'&&g.branchId!=null)
+    .map((g)=>g.branchId).toSet();
+  return grants.any((g)=>g.permission=='inventory.read'&&g.warehouseId!=null&&
+    executeBranches.contains(g.branchId));
+}
 bool erpCanViewCompanySection(CompanySection target,List<IdentityGrant> grants,{bool previewOnly=false}){
     if(previewOnly)return true;
     final p=grants.map((x)=>x.permission).toSet();
