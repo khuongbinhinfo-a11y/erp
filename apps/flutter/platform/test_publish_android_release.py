@@ -128,5 +128,85 @@ class R2PublishRecovery(unittest.TestCase):
             self.run_publish()
         self.assertEqual(json.loads(self.r2.objects['releases/latest.json']), original)
 
+
+class V10DeviceUatGate(unittest.TestCase):
+    """No real GitHub/network access: owner records are signed source fixtures."""
+    def setUp(self):
+        self.sha = 'a' * 40
+        self.apk_sha = 'b' * 64
+        self.prefix = 'https://github.com/khuongbinhinfo-a11y/erp/issues/46#issuecomment-'
+        self.args = SimpleNamespace(code=10, version='0.10.0', sha=self.sha,
+            approval=self.prefix + '101', uat=self.prefix + '102')
+        common = ['sourceSha=' + self.sha, 'apkSha256=' + self.apk_sha,
+                  'versionCode=10', 'versionName=0.10.0']
+        approval = '\n'.join(['ERP_ANDROID_V10_OWNER_APPROVAL', *common])
+        uat = '\n'.join(['ERP_ANDROID_V10_DEVICE_UAT_PASS', *common,
+            'deviceModel=Samsung Galaxy A54', 'androidVersion=14',
+            'inAppUpdate=PASS', 'apkInstall=PASS',
+            'sessionRetained=PASS', 'draftsRetained=PASS'])
+        self.records = {
+            '101': self.comment(101, approval),
+            '102': self.comment(102, uat),
+        }
+    def comment(self, number, body):
+        return {'user': {'id': publisher.OWNER_ID, 'login': publisher.OWNER_LOGIN},
+                'html_url': self.prefix + str(number), 'body': body}
+    def verify(self):
+        return publisher.verify_release_uat_evidence(
+            self.args, self.apk_sha, fetch_comment=lambda n: self.records[n])
+    def test_exact_owner_and_device_pass_validated(self):
+        self.verify()
+    def test_random_issue_link_not_evidence(self):
+        self.args.uat = 'https://github.com/khuongbinhinfo-a11y/erp/issues/46'
+        with self.assertRaisesRegex(ValueError, 'Distinct owner'):
+            self.verify()
+    def test_uat_must_be_distinct_comment(self):
+        self.args.uat = self.args.approval
+        with self.assertRaisesRegex(ValueError, 'Distinct owner'):
+            self.verify()
+    def test_wrong_author_is_denied(self):
+        self.records['102']['user']['id'] = 999
+        with self.assertRaisesRegex(ValueError, 'authored by'):
+            self.verify()
+    def test_wrong_apk_identity_is_denied(self):
+        self.records['102']['body'] = self.records['102']['body'].replace(
+            self.apk_sha, 'c' * 64)
+        with self.assertRaisesRegex(ValueError, 'exact signed APK'):
+            self.verify()
+    def test_incomplete_real_device_uat_denied(self):
+        self.records['102']['body'] = self.records['102']['body'].replace(
+            'sessionRetained=PASS', 'sessionRetained=FAIL')
+        with self.assertRaisesRegex(ValueError, 'not passed'):
+            self.verify()
+    def test_unsigned_arbitrary_text_denied(self):
+        self.records['102']['body'] = 'Looks good to me.'
+        with self.assertRaisesRegex(ValueError, 'marker'):
+            self.verify()
+    def test_missing_device_model_denied(self):
+        self.records['102']['body'] = self.records['102']['body'].replace(
+            'Samsung Galaxy A54', 'X')
+        with self.assertRaisesRegex(ValueError, 'identification'):
+            self.verify()
+    def test_network_token_fail_closed(self):
+        with mock.patch.dict(os.environ, {'GH_TOKEN': ''}):
+            with self.assertRaisesRegex(ValueError, 'GH_TOKEN'):
+                publisher.github_issue_comment('102')
+    def test_v10_missing_uat_stops_before_any_r2_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            apk = Path(folder) / 'app.apk'; apk.write_bytes(b'simulated signed artifact')
+            args = SimpleNamespace(apk=apk, tools=Path(folder),
+                sha=self.sha, code=10, version='0.10.0', notes='test',
+                approval=self.args.approval, uat='unverified')
+            env = {'ERP_RELEASE_R2_ACCOUNT_ID': 'a'*32,
+                'ERP_RELEASE_R2_BUCKET': 'erp-android-releases',
+                'ERP_ANDROID_CERT_SHA256': 'c'*64,
+                'ERP_RELEASE_R2_WRITE_ACCESS_KEY_ID': 'fake',
+                'ERP_RELEASE_R2_WRITE_SECRET_ACCESS_KEY': 'fake'}
+            with mock.patch.dict(os.environ, env), mock.patch.object(
+                publisher, 'verify', return_value=None), mock.patch('boto3.client') as client:
+                with self.assertRaisesRegex(ValueError, 'Distinct owner'):
+                    publisher.publish(args)
+                client.assert_not_called()
+
 if __name__ == '__main__':
     unittest.main()
