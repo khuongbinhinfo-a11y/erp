@@ -112,6 +112,31 @@ export async function executeMutation(
       await client.query("COMMIT");
       return { status: prior.response_status, body: prior.response_body, replayed: true };
     }
+    // New scoped business mutations cannot start under an inactive branch or
+    // warehouse. Check under the same transaction after receipt replay so
+    // read-before-retry of an already committed fact remains available.
+    const payload=context.payload&&typeof context.payload==="object"&&
+      !Array.isArray(context.payload)
+      ?context.payload as Record<string,unknown>:{};
+    const isDirectoryMaintenance=context.action.startsWith("org.")||
+      context.action.startsWith("identity.")||
+      ["inventory.location.update","inventory.lot.correct"].includes(context.action);
+    if(!isDirectoryMaintenance){
+      if(typeof payload.branchId==="string"){
+        const branch=await client.query<{active:boolean}>(
+          "SELECT active FROM branch WHERE installation_id=$1 AND id=$2 FOR SHARE",
+          [context.installationId,payload.branchId]);
+        if(branch.rows[0]?.active!==true)
+          throw new MutationFault("BRANCH_INACTIVE",409);
+      }
+      if(typeof payload.warehouseId==="string"){
+        const warehouse=await client.query<{active:boolean}>(
+          "SELECT active FROM warehouse WHERE installation_id=$1 AND id=$2 FOR SHARE",
+          [context.installationId,payload.warehouseId]);
+        if(warehouse.rows[0]?.active!==true)
+          throw new MutationFault("WAREHOUSE_INACTIVE",409);
+      }
+    }
     const response = await handlers.execute(client, context);
     if (!Number.isInteger(response.status) || response.status < 200 || response.status > 299) {
       throw new MutationFault("INVALID_CONTEXT", 400);
