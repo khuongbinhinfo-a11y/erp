@@ -1,5 +1,5 @@
 /**
- * ERP T5-C MANUAL checkout, Codespaces-only production migration operator.
+ * ERP T5-D exact 0030 Codespaces-only production migration operator.
  * Run from backend: npm run db:migrate:t5d:codespaces -- --check|--apply
  *
  * Production writes are gated by observed Compute maintenance mode.
@@ -291,7 +291,7 @@ const T5D_PERMISSIONS=["delivery.execute","delivery.cod.handover"];
 /// Only owner roles receive the extra T5-D grants automatically.
 /// Before migration, permissions may already be explicitly assigned to
 /// non-owner drivers: never assume those existing grants are absent.
-async function verifyOverrideGrants(pool,stage){
+export async function verifyOverrideGrants(pool,stage){
  if(stage!=="after")return;
  const missing=(await pool.query(`SELECT count(*)::text AS missing FROM app_role r
   CROSS JOIN unnest($1::text[]) p(code)
@@ -413,6 +413,7 @@ async function main(mode){
  try{
   const v=await versions(pool);
   if(v.length===30){await validateSchema(pool,"after");await verifyT5dSchema(pool);
+    await verifyOverrideGrants(pool,"after");
     // Existing assignments may now contain live rows; a completed migration
     // is not expected to remain empty on subsequent read-only checks.
     console.log("ERP_T5D_ALREADY_MIGRATED_30");return;}
