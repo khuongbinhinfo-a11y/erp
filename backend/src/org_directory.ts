@@ -143,11 +143,38 @@ export async function updateDirectoryScope(pool:Pool,ctx:MutationContext,
        "GROUP BY product_id HAVING SUM(delta_base)<>0 LIMIT 1",
        [ctx.installationId,targetId]);
      if(stock.rowCount)throw new DirectoryFault(409,"WAREHOUSE_HAS_STOCK");
-     const trips=await db.query("SELECT 1 FROM delivery_trip "+
-       "WHERE installation_id=$1 AND warehouse_id=$2 "+
-       "AND status IN ('DRAFT','PLANNED','LOCKED','IN_PROGRESS') LIMIT 1",
-       [ctx.installationId,targetId]);
-     if(trips.rowCount)throw new DirectoryFault(409,"WAREHOUSE_HAS_OPEN_TRIPS");
+     const blocked=await db.query<{reason:string}>(`
+      SELECT 'OPEN_PURCHASE' AS reason FROM purchase_order
+      WHERE installation_id=$1 AND warehouse_id=$2
+        AND status NOT IN ('RECEIVED','CANCELLED')
+      UNION ALL SELECT 'OPEN_TRANSFER' FROM inventory_transfer
+      WHERE installation_id=$1 AND (source_warehouse_id=$2 OR destination_warehouse_id=$2)
+        AND status NOT IN ('RECEIVED','CANCELLED')
+      UNION ALL SELECT 'OPEN_SHIFT' FROM retail_shift
+      WHERE installation_id=$1 AND warehouse_id=$2 AND status='OPEN'
+      UNION ALL SELECT 'OPEN_ORDER' FROM sales_order_version_context v
+      JOIN sales_order o ON o.installation_id=v.installation_id
+        AND o.branch_id=v.branch_id AND o.id=v.order_id AND o.current_version=v.version_no
+      WHERE v.installation_id=$1 AND v.warehouse_id=$2
+        AND (o.status='DRAFT' OR (o.status='CONFIRMED'
+          AND o.delivery_status NOT IN ('DELIVERED','RETURNED')))
+      UNION ALL SELECT 'OPEN_HOLD' FROM inventory_reservation r
+      JOIN sales_order o ON o.installation_id=r.installation_id
+       AND o.branch_id=r.branch_id AND o.id=r.order_id
+      WHERE r.installation_id=$1 AND r.warehouse_id=$2 AND r.state='ACTIVE'
+       AND o.status='CONFIRMED' AND o.delivery_status NOT IN ('DELIVERED','RETURNED')
+      UNION ALL SELECT 'OPEN_TRIP' FROM delivery_trip t
+      WHERE t.installation_id=$1 AND t.warehouse_id=$2 AND
+       (t.status IN ('DRAFT','PLANNED') OR
+        (t.status='LOCKED' AND EXISTS (
+          SELECT 1 FROM delivery_trip_stop st JOIN sales_order o
+            ON o.installation_id=st.installation_id AND o.branch_id=st.branch_id
+            AND o.id=st.order_id
+          WHERE st.installation_id=t.installation_id AND st.branch_id=t.branch_id
+            AND st.trip_id=t.id AND o.delivery_status NOT IN ('DELIVERED','RETURNED')
+        )))
+      LIMIT 1`,[ctx.installationId,targetId]);
+     if(blocked.rows[0])throw new DirectoryFault(409,"WAREHOUSE_HAS_OPEN_WORK");
     }
    }
    const updated=await db.query(
