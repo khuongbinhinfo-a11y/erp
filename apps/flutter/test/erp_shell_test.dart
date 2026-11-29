@@ -17,21 +17,60 @@ void main() {
     expect(find.text('Công Ty'), findsWidgets);
   });
 
-  testWidgets('mobile shell opens bottom navigation and More modules', (tester) async {
+  testWidgets('Android bottom navigation prioritizes daily workflows and groups menu', (tester) async {
     tester.view.devicePixelRatio=1;
     tester.view.physicalSize=const Size(390,844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const ErpApp(previewMode:true));
+    expect(find.byKey(const ValueKey('erp-mobile-3')),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-CompanySection.orders')),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-CompanySection.warehouses')),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-4')),findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('erp-mobile-more')));
     await tester.pumpAndSettle();
     final scroll=find.descendant(of:find.byKey(const ValueKey('erp-mobile-more-list')),matching:find.byType(Scrollable)).first;
-    for(final module in [1,4,5]){
+    expect(find.text('Danh mục'),findsOneWidget);
+    expect(find.text('Quản lý kho'),findsOneWidget);
+    expect(find.text('Điều hành'),findsOneWidget);
+    for(final module in [1,5]){
       final target=find.byKey(ValueKey('erp-mobile-more-module-$module'));
-      await tester.scrollUntilVisible(target,150,scrollable:scroll);
+      await tester.scrollUntilVisible(target,120,scrollable:scroll);
       expect(target,findsOneWidget);
     }
+    expect(find.byKey(const ValueKey('erp-mobile-more-module-4')),findsNothing,
+      reason:'Giao hàng là thao tác chính, không bị giấu trong Menu');
     expect(find.byType(Drawer),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('Android menu filters groups by RBAC and opens typed pages', (tester) async {
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(360,740);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session=IdentitySession(
+      actorId:'00000000-0000-4000-8000-000000000001',
+      token:'test-session-menu',
+      expiresAt:DateTime.now().add(const Duration(hours:1)),
+      grants:const [IdentityGrant(roleId:'c',permission:'catalog.read')],
+    );
+    await tester.pumpWidget(MaterialApp(home:ErpShell(
+      session:session,previewOnly:false)));
+    expect(find.byKey(const ValueKey('erp-mobile-more')),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-4')),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('erp-mobile-more')));
+    await tester.pumpAndSettle();
+    expect(find.text('Danh mục'),findsOneWidget);
+    expect(find.text('Quản lý kho'),findsNothing);
+    expect(find.text('Điều hành'),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-more-warehouses')),findsNothing);
+    expect(find.byKey(const ValueKey('erp-mobile-more-deliveryTrips')),findsNothing);
+    expect(find.byKey(const ValueKey('erp-mobile-more-module-2')),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('erp-mobile-more-products')));
+    await tester.pumpAndSettle();
+    expect(find.text('Sản phẩm'),findsWidgets);
+    expect(tester.takeException(),isNull);
   });
 
   // P0 UI regression: navigate without ever displaying fabricated business records.

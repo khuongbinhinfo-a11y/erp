@@ -183,40 +183,106 @@ class _ErpShellState extends State<ErpShell> {
     setState((){selected=0;_mobileSection=section;});
   }
 
+  // Bottom tabs expose daily workflows. The grouped sheet contains secondary ones.
+  // Existing typed RBAC checks are reused for each destination.
   List<({String label,IconData icon,Object target})> get _mobileDestinations=>[
-    if(visibleModules.contains(3))(label:'Bán lẻ',icon:Icons.storefront_outlined,target:3),
-    if(canCompanySection(CompanySection.orders))(label:'Đơn hàng',icon:Icons.receipt_long_outlined,target:CompanySection.orders),
-    if(canCompanySection(CompanySection.products))(label:'Sản phẩm',icon:Icons.inventory_2_outlined,target:CompanySection.products),
-    if(canCompanySection(CompanySection.customers))(label:'Khách hàng',icon:Icons.groups_outlined,target:CompanySection.customers),
-    (label:'Thêm',icon:Icons.more_horiz,target:'more'),
+    if(visibleModules.contains(3))
+      (label:'Bán lẻ',icon:Icons.storefront_outlined,target:3),
+    if(canCompanySection(CompanySection.orders))
+      (label:'Đơn hàng',icon:Icons.receipt_long_outlined,target:CompanySection.orders),
+    if(canCompanySection(CompanySection.warehouses))
+      (label:'Kho hàng',icon:Icons.warehouse_outlined,target:CompanySection.warehouses),
+    if(visibleModules.contains(4))
+      (label:'Giao hàng',icon:Icons.local_shipping_outlined,target:4),
+    (label:'Menu',icon:Icons.menu,target:'more'),
   ];
+
+  Widget _mobileMenuHeading(BuildContext ctx,String label)=>Padding(
+    padding:const EdgeInsets.fromLTRB(4,18,4,10),
+    child:Text(label,style:Theme.of(ctx).textTheme.titleMedium),
+  );
+
+  Widget _mobileMenuGroup(BuildContext ctx,String title,List<CompanySection> sections){
+    final allowed=sections.where(canCompanySection).toList(growable:false);
+    if(allowed.isEmpty)return const SizedBox.shrink();
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      _mobileMenuHeading(ctx,title),
+      LayoutBuilder(builder:(context,constraints){
+        final width=(constraints.maxWidth-10)/2;
+        return Wrap(spacing:10,runSpacing:10,children:[
+          for(final section in allowed)
+            SizedBox(width:width,child:OutlinedButton(
+              key:ValueKey('erp-mobile-more-' + section.name),
+              onPressed:()=>Navigator.pop(ctx,section),
+              style:OutlinedButton.styleFrom(
+                padding:const EdgeInsets.symmetric(horizontal:10,vertical:12),
+                alignment:Alignment.centerLeft),
+              child:Row(children:[
+                Icon(section.icon,size:19),
+                const SizedBox(width:8),
+                Expanded(child:Text(section.label,maxLines:2,
+                  overflow:TextOverflow.ellipsis)),
+              ]),
+            )),
+        ]);
+      }),
+    ]);
+  }
 
   Future<void> _openMore()async{
     final target=await showModalBottomSheet<Object>(
-      context:context,isScrollControlled:true,
+      context:context,isScrollControlled:true,showDragHandle:true,
       builder:(ctx)=>SafeArea(child:ConstrainedBox(
-        constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(ctx).height*.82),
-        child:ListView(key:const ValueKey('erp-mobile-more-list'),shrinkWrap:true,padding:const EdgeInsets.all(12),children:[
-          Padding(padding:const EdgeInsets.all(12),child:Text('Thêm',style:Theme.of(ctx).textTheme.titleLarge)),
-          if(widget.session!=null)ListTile(
-            leading:const Icon(Icons.account_circle_outlined),
-            title:Text(widget.session!.loginName),subtitle:const Text('Tài khoản')),
-          if(widget.onThemeChanged!=null)ListTile(
-            leading:const Icon(Icons.palette_outlined),title:const Text('Giao diện'),
-            trailing:ErpThemeSelector(value:widget.themeMode,onChanged:(mode)=>Navigator.pop(ctx,mode))),
-          for(final section in CompanySection.values.where((s)=>canCompanySection(s)&&!const [CompanySection.orders,CompanySection.products,CompanySection.customers].contains(s)))
-            ListTile(key:ValueKey('erp-mobile-more-${section.name}'),
-              leading:Icon(section.icon),title:Text(section.label),
-              onTap:()=>Navigator.pop(ctx,section)),
-          for(final module in visibleModules.where((i)=>i!=0&&i!=3))
-            ListTile(key:ValueKey('erp-mobile-more-module-$module'),leading:Icon(erpFeatures[module].icon),title:Text(erpFeatures[module].title),
+        constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(ctx).height*.85),
+        child:ListView(key:const ValueKey('erp-mobile-more-list'),
+          padding:const EdgeInsets.fromLTRB(16,4,16,24),
+          children:[
+          Text('Menu ERP',style:Theme.of(ctx).textTheme.headlineSmall),
+          _mobileMenuGroup(ctx,'Danh mục',const [
+            CompanySection.products,CompanySection.customers,CompanySection.prices,
+          ]),
+          _mobileMenuGroup(ctx,'Quản lý kho',const [
+            CompanySection.purchases,CompanySection.transfers,CompanySection.stocktakes,
+          ]),
+          _mobileMenuGroup(ctx,'Điều hành',const [
+            CompanySection.overview,CompanySection.deliveryTrips,CompanySection.employees,
+          ]),
+          if(visibleModules.any((i)=>i==1||i==5))
+            _mobileMenuHeading(ctx,'Phân hệ khác'),
+          for(final module in visibleModules.where((i)=>i==1||i==5))
+            ListTile(key:ValueKey('erp-mobile-more-module-$module'),
+              leading:Icon(erpFeatures[module].icon),
+              title:Text(erpFeatures[module].title),
               onTap:()=>Navigator.pop(ctx,module)),
-          if(_canUpdate)ListTile(key:const ValueKey('erp-android-update'),
-            leading:const Icon(Icons.system_update),title:const Text('Cập nhật ứng dụng'),
-            onTap:()=>Navigator.pop(ctx,'update')),
-          if(widget.onLogout!=null)ListTile(key:const ValueKey('erp-session-exit'),
-            leading:const Icon(Icons.logout),title:const Text('Đăng xuất'),
-            onTap:()=>Navigator.pop(ctx,'logout')),
+          if(visibleModules.contains(2)||widget.onThemeChanged!=null||
+              _canUpdate||widget.onLogout!=null||widget.session!=null)
+            _mobileMenuHeading(ctx,'Hệ thống'),
+          if(visibleModules.contains(2))
+            ListTile(key:const ValueKey('erp-mobile-more-module-2'),
+              leading:const Icon(Icons.admin_panel_settings_outlined),
+              title:const Text('Quản trị'),
+              onTap:()=>Navigator.pop(ctx,2)),
+          if(widget.onThemeChanged!=null)
+            ListTile(key:const ValueKey('erp-mobile-theme'),
+              leading:const Icon(Icons.palette_outlined),
+              title:const Text('Giao diện'),
+              trailing:ErpThemeSelector(value:widget.themeMode,
+                onChanged:(mode)=>Navigator.pop(ctx,mode))),
+          if(_canUpdate)
+            ListTile(key:const ValueKey('erp-android-update'),
+              leading:const Icon(Icons.system_update),
+              title:const Text('Cập nhật ứng dụng'),
+              onTap:()=>Navigator.pop(ctx,'update')),
+          if(widget.session!=null)
+            ListTile(key:const ValueKey('erp-mobile-account'),
+              leading:const Icon(Icons.account_circle_outlined),
+              title:Text(widget.session!.loginName),
+              subtitle:const Text('Tài khoản đang đăng nhập')),
+          if(widget.onLogout!=null)
+            ListTile(key:const ValueKey('erp-session-exit'),
+              leading:const Icon(Icons.logout),
+              title:const Text('Đăng xuất'),
+              onTap:()=>Navigator.pop(ctx,'logout')),
         ]),
       )),
     );
@@ -231,8 +297,8 @@ class _ErpShellState extends State<ErpShell> {
   Widget _mobileBar(){
     final destinations=_mobileDestinations;
     if(destinations.length==1)return SafeArea(top:false,child:ListTile(
-      key:const ValueKey('erp-mobile-more'),leading:const Icon(Icons.more_horiz),
-      title:const Text('Thêm'),onTap:_openMore));
+      key:const ValueKey('erp-mobile-more'),leading:const Icon(Icons.menu),
+      title:const Text('Menu'),onTap:_openMore));
     final index=destinations.indexWhere((d)=>d.target==(selected==0?_mobileSection:selected));
     return NavigationBar(
       key:const ValueKey('erp-mobile-navigation'),
@@ -245,7 +311,8 @@ class _ErpShellState extends State<ErpShell> {
         else{unawaited(_openMore());}
       },
       destinations:destinations.map((d)=>NavigationDestination(
-        key:ValueKey('erp-mobile-${d.target}'),icon:Icon(d.icon),label:d.label)).toList(),
+        key:ValueKey('erp-mobile-' + d.target.toString()),
+        icon:Icon(d.icon),label:d.label)).toList(),
     );
   }
 
