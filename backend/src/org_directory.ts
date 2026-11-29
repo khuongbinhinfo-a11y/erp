@@ -100,3 +100,76 @@ export async function createDirectoryWarehouse(pool:Pool,ctx:MutationContext){
   },
  });
 }
+
+/** Owner-only, optimistic, audited lifecycle of organization directories.
+ * Technical codes, IDs and posted facts are never edited or deleted. */
+export async function updateDirectoryScope(pool:Pool,ctx:MutationContext,
+  kind:"branches"|"warehouses",targetId:string){
+ if(!UUID.test(targetId))throw new DirectoryFault(400,"INVALID_SCOPE_ID");
+ const data=fields(ctx.payload,["name","active"]);
+ const name=data.name===undefined?undefined:text(data.name,"NAME");
+ const active=data.active;
+ if(active!==undefined&&typeof active!=="boolean")
+   throw new DirectoryFault(400,"INVALID_ACTIVE");
+ if(name===undefined&&active===undefined)
+   throw new DirectoryFault(400,"EMPTY_UPDATE");
+ return executeMutation(pool,ctx,{
+  authorize:db=>isDirectoryOwner(db,ctx.installationId,ctx.actorId),
+  execute:async db=>{
+   const table=kind==="branches"?"branch":"warehouse";
+   const columns=kind==="branches"?
+     "id,revision::text,active,name":"id,branch_id,revision::text,active,name";
+   const existing=await db.query<{id:string;branch_id?:string;revision:string;active:boolean;name:string}>(
+     "SELECT "+columns+" FROM "+table+" WHERE installation_id=$1 AND id=$2 FOR UPDATE",
+     [ctx.installationId,targetId]);
+   const old=existing.rows[0];
+   if(!old)throw new DirectoryFault(404,"SCOPE_NOT_FOUND");
+   if(Number(old.revision)!==ctx.expectedRevision)
+     throw new DirectoryFault(409,"REVISION_CONFLICT");
+   if(active===false&&old.active){
+    if(kind==="branches"){
+     const children=await db.query("SELECT 1 FROM warehouse WHERE installation_id=$1 AND branch_id=$2 AND active LIMIT 1",
+       [ctx.installationId,targetId]);
+     if(children.rowCount)throw new DirectoryFault(409,"ACTIVE_WAREHOUSES_REMAIN");
+    }else{
+     const stock=await db.query(
+       "SELECT 1 FROM inventory_ledger WHERE installation_id=$1 AND warehouse_id=$2 "+
+       "GROUP BY product_id HAVING SUM(delta_base)<>0 LIMIT 1",
+       [ctx.installationId,targetId]);
+     if(stock.rowCount)throw new DirectoryFault(409,"WAREHOUSE_HAS_STOCK");
+     const trips=await db.query("SELECT 1 FROM delivery_trip "+
+       "WHERE installation_id=$1 AND warehouse_id=$2 "+
+       "AND status IN ('DRAFT','PLANNED','LOCKED','IN_PROGRESS') LIMIT 1",
+       [ctx.installationId,targetId]);
+     if(trips.rowCount)throw new DirectoryFault(409,"WAREHOUSE_HAS_OPEN_TRIPS");
+    }
+   }
+   const updated=await db.query(
+     "UPDATE "+table+" SET name=COALESCE($3,name),active=COALESCE($4,active),"+
+     "revision=revision+1 WHERE installation_id=$1 AND id=$2 "+
+     "RETURNING id,code,name,active,revision::integer",
+     [ctx.installationId,targetId,name??null,active??null]);
+   return {status:200,body:{resource:updated.rows[0]}};
+  },
+ });
+}
+export async function updateOrganizationName(pool:Pool,ctx:MutationContext){
+ const data=fields(ctx.payload,["displayName"]);
+ const displayName=text(data.displayName,"NAME");
+ return executeMutation(pool,ctx,{
+  authorize:db=>isDirectoryOwner(db,ctx.installationId,ctx.actorId),
+  execute:async db=>{
+   const found=await db.query<{revision:string}>(
+     "SELECT revision::text FROM installation WHERE id=$1 FOR UPDATE",
+     [ctx.installationId]);
+   if(!found.rows[0])throw new DirectoryFault(404,"INSTALLATION_NOT_FOUND");
+   if(Number(found.rows[0].revision)!==ctx.expectedRevision)
+     throw new DirectoryFault(409,"REVISION_CONFLICT");
+   const result=await db.query(
+     "UPDATE installation SET display_name=$2,revision=revision+1 "+
+     "WHERE id=$1 RETURNING code,display_name AS \"displayName\",revision::integer",
+     [ctx.installationId,displayName]);
+   return {status:200,body:{organization:result.rows[0]}};
+  },
+ });
+}
