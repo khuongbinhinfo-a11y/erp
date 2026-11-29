@@ -6,7 +6,7 @@ import {hasPermission} from "./rbac.ts";
 import {userAccess} from "./identity_admin.ts";
 import {executeMutation,MutationFault,type MutationContext} from "./mutation.ts";
 import {DeliveryTripFault,tripResources,createResource,tripList,tripEligible,
- tripDetail,createTrip,assignOrders,removeOrders,reorder,transition,
+ tripDetail,createTrip,updateVehicle,assignOrders,removeOrders,reorder,transition,
  type TripScope} from "./delivery_trip.ts";
 import {employees,createEmployee,updateEmployee,linkDriver,linkExistingDriver} from "./delivery_employee.ts";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -188,6 +188,26 @@ export async function handleDeliveryTripHttp(req:IncomingMessage,res:ServerRespo
   }
   if(req.method!=="POST")reject("NOT_FOUND",404);
   const raw=await readBody(req),s=scope(raw);
+  const vehicleEdit=/^\/v1\/delivery\/vehicles\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
+  if(vehicleEdit){
+   only(raw,["branchId","warehouseId","name","licensePlate","active"]);
+   const vehicleId=id(vehicleEdit[1]);
+   if(raw.name===undefined&&raw.licensePlate===undefined&&raw.active===undefined)
+     reject("VEHICLE_UPDATE_EMPTY");
+   const fields={
+     ...(raw.name!==undefined?{name:str(raw.name,120)}:{}),
+     ...(raw.licensePlate!==undefined?{licensePlate:str(raw.licensePlate,32)}:{}),
+     ...(raw.active!==undefined?{active:raw.active}:{})
+   };
+   if(fields.active!==undefined&&typeof fields.active!=="boolean")
+     reject("VEHICLE_ACTIVE_INVALID");
+   const c=context(req,t,actor,rid,"delivery.vehicle.update",{...s,vehicleId,...fields});
+   const result=await executeMutation(pool,c,{
+     authorize:db=>permitted(db,t,actor!,s,true),
+     execute:(db,m)=>updateVehicle(db,m,s,vehicleId,fields)
+   });
+   send(res,result.status,result.body,rid,cors);return;
+  }
   const master=/^\/v1\/delivery\/(drivers|vehicles|employees)$/.exec(url.pathname);
   const employeeUpdate=/^\/v1\/delivery\/employees\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
   const legacyLink=/^\/v1\/delivery\/drivers\/([0-9a-f-]{36})\/link$/i.exec(url.pathname);
