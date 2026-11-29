@@ -193,7 +193,7 @@ export async function handleIdentityHttp(
         await createDirectoryWarehouse(pool,ctx);
       send(res,outcome.status,outcome.body,id,corsOrigin);return;
     }
-    const scopeEdit=/^\\/v1\\/admin\\/directory\\/(branches|warehouses)\\/([0-9a-f-]{36})$/i.exec(path);
+    const scopeEdit=/^\/v1\/admin\/directory\/(branches|warehouses)\/([0-9a-f-]{36})$/i.exec(path);
     if(scopeEdit&&req.method==="PATCH"){
       const payload=await readBody(req);
       const kind=scopeEdit[1] as "branches"|"warehouses";
