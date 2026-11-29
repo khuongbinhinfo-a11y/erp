@@ -5,7 +5,7 @@ import { resolveSession } from "./auth.ts";
 import { hasPermission } from "./rbac.ts";
 import { executeMutation, MutationFault, type MutationContext } from "./mutation.ts";
 import { validIdempotencyKey } from "./contracts.ts";
-import { createLocation,createLot,setTrackingPolicy,assignStockScope,stockScopes,
+import { createLocation,createLot,updateLocation,correctLotExpiry,setTrackingPolicy,assignStockScope,stockScopes,
   directIssueHistory,directIssueTotals,reconcileManualIssues,issueManualStock,requireT3b,type DirectIssueItem } from "./direct_stock_issue.ts";
 import { tripWork,prepareTrip,dispatchTrip,type TripPrepareItem,type TripDispatchItem } from "./trip_fulfillment.ts";
 import { InventoryFault, validBaseQty, balance, balances, movements, reservations,
@@ -348,6 +348,43 @@ export async function handleInventoryHttp(req:IncomingMessage,res:ServerResponse
     authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,actorId:m.actorId,
       permission:"inventory.policy.manage",...q}),
     execute:(db,m)=>createLocation(db,m,q,code,name),
+   });
+   send(res,out.status,out.body,id,cors);return;
+  }
+  const locUpdate=/^\/v1\/inventory\/locations\/([0-9a-f-]{36})\/update$/i.exec(url.pathname);
+  if(req.method==="POST"&&locUpdate){
+   const v=await parseBody(req);
+   allowFields(v,["branchId","warehouseId","name","active"]);
+   const q=scope(v),locationId=uuid(locUpdate[1]);
+   const name=v.name===undefined?undefined:shortText(v.name,120);
+   if(v.active!==undefined&&typeof v.active!=="boolean")
+    throw new InventoryFault(400,"INVALID_ACTIVE");
+   if(name===undefined&&v.active===undefined)
+    throw new InventoryFault(400,"EMPTY_UPDATE");
+   const input={...(name===undefined?{}:{name}),
+    ...(v.active===undefined?{}:{active:v.active as boolean})};
+   const c=ctx(req,id,tenant,actorId,"inventory.location.update",
+    {...q,locationId,...input},false);
+   const out=await executeMutation(pool,c,{
+    authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,
+     actorId:m.actorId,permission:"inventory.policy.manage",...q}),
+    execute:(db,m)=>updateLocation(db,m,q,locationId,input)
+   });
+   send(res,out.status,out.body,id,cors);return;
+  }
+  const lotCorrection=/^\/v1\/inventory\/lots\/([0-9a-f-]{36})\/correct$/i.exec(url.pathname);
+  if(req.method==="POST"&&lotCorrection){
+   const v=await parseBody(req);
+   allowFields(v,["branchId","warehouseId","productId","expiryDate","reason"]);
+   const q=scope(v),lotId=uuid(lotCorrection[1]),productId=uuid(v.productId),
+    expiryDate=isoDate(v.expiryDate),reason=shortText(v.reason,500);
+   if(reason.length<3)throw new InventoryFault(400,"REASON_REQUIRED");
+   const c=ctx(req,id,tenant,actorId,"inventory.lot.correct",
+    {...q,lotId,productId,expiryDate,reason},false);
+   const out=await executeMutation(pool,c,{
+    authorize:(db,m)=>hasPermission(db,{installationId:m.installationId,
+     actorId:m.actorId,permission:"inventory.policy.manage",...q}),
+    execute:(db,m)=>correctLotExpiry(db,m,q,productId,lotId,expiryDate,reason)
    });
    send(res,out.status,out.body,id,cors);return;
   }
