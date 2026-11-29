@@ -30,6 +30,7 @@ CREATE TABLE inventory_lot_metadata_correction (
  branch_id uuid NOT NULL,
  id uuid NOT NULL DEFAULT gen_random_uuid(),
  lot_id uuid NOT NULL,
+ product_id uuid NOT NULL,
  before_expiry_date date,
  after_expiry_date date,
  reason text NOT NULL CHECK(length(btrim(reason)) BETWEEN 3 AND 500),
@@ -37,8 +38,8 @@ CREATE TABLE inventory_lot_metadata_correction (
  request_id text NOT NULL CHECK(length(request_id) BETWEEN 1 AND 80),
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(installation_id,branch_id,id),
- FOREIGN KEY(installation_id,branch_id,lot_id)
-   REFERENCES inventory_product_lot(installation_id,branch_id,id),
+ FOREIGN KEY(installation_id,branch_id,product_id,lot_id)
+   REFERENCES inventory_product_lot(installation_id,branch_id,product_id,id),
  FOREIGN KEY(installation_id,actor_id) REFERENCES app_user(installation_id,id)
 );
 CREATE INDEX inventory_lot_metadata_correction_lot
