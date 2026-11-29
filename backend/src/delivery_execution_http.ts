@@ -52,7 +52,7 @@ function parsed(action:Action,raw:Record<string,unknown>):Body{
   const lines=(raw.lines as unknown[]).map((item:unknown)=>{
    const x=obj(item);fields(x,["dispatchId","sourceLine","quantityBase"]);
    if(!Number.isInteger(x.sourceLine)||typeof x.quantityBase!=="string"||
-    !/^(0|[1-9][0-9]{0,17})(?:\\.[0-9]{1,6})?$/.test(x.quantityBase))err("RETURN_QUANTITY_INVALID");
+    !/^(0|[1-9][0-9]{0,17})(?:\.[0-9]{1,6})?$/.test(x.quantityBase))err("RETURN_QUANTITY_INVALID");
    return {dispatchId:id(x.dispatchId),sourceLine:x.sourceLine as number,quantityBase:x.quantityBase as string};
   });
   return {...s,orderId,reason:(raw.reason as string).trim(),lines};

@@ -172,11 +172,17 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
    partial.data.revision);
   assert.equal(wrong.status,404);
   const retBody={...body,orderId,reason:"Hàng khách chưa nhận",
-   lines:[{...src,quantityBase:"1"}]};
+   lines:[{...src,quantityBase:"0.500000"}]};
+  // Direct HTTP path must accept both fractional and six-decimal stock formats.
+  const half=await write(exec+"return",{...retBody,
+   lines:[{...src,quantityBase:"0.5"}]},partial.data.revision);
+  assert.equal(half.status,201,JSON.stringify(half.data));
+  assert.equal(half.data.returned,"0.500000");
+  assert.equal(half.data.onVehicle,"1.500000");
   const retKey="return-"+randomUUID();
-  const returned=await write(exec+"return",retBody,partial.data.revision,retKey);
+  const returned=await write(exec+"return",retBody,half.data.revision,retKey);
   assert.equal(returned.status,201,JSON.stringify(returned.data));
-  assert.deepEqual((await write(exec+"return",retBody,partial.data.revision,retKey)).data,returned.data);
+  assert.deepEqual((await write(exec+"return",retBody,half.data.revision,retKey)).data,returned.data);
   assert.equal(returned.data.returned,"1.000000");
   assert.equal(returned.data.onVehicle,"1.000000");
   assert.equal(returned.data.due,"2000");
