@@ -198,7 +198,7 @@ const selections:Record<Resource,string>={
     active,revision::integer FROM catalog_product`,
   "price-lists":'SELECT id,code,name,currency,active,revision::integer FROM catalog_price_list',
   "prices":'SELECT id,price_list_id AS "priceListId",product_id AS "productId",amount::text,discount_rate::text AS "discountRate",effective_at AS "effectiveAt" FROM catalog_price_entry',
-  "warehouses":'SELECT id,code,name,branch_id AS "branchId" FROM warehouse',
+  "warehouses":'SELECT id,code,name,branch_id AS "branchId",active,revision::integer FROM warehouse',
 };
 const tableFor:Record<Exclude<Resource,"warehouses"|"prices">,string>={
   "customers":"catalog_customer",
@@ -978,7 +978,7 @@ export async function handleCatalogHttp(req:IncomingMessage,res:ServerResponse,
           g.permission==="orders.read"||g.permission==="orders.create"))
           .map(g=>g.branchId!))];
         const branches=branchIds.length===0?[]:(await client.query(
-          'SELECT id,code,name FROM branch WHERE installation_id=$1 AND id=ANY($2::uuid[]) ORDER BY code LIMIT 100',
+          'SELECT id,code,name,active,revision::integer FROM branch WHERE installation_id=$1 AND id=ANY($2::uuid[]) ORDER BY code LIMIT 100',
           [tenant,branchIds])).rows;
         send(res,200,{items:branches,requestId},requestId,corsOrigin);
       }finally{client.release();}
