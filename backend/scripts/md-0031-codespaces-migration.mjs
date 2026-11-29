@@ -354,17 +354,24 @@ export function preservedRowJsonExpression(table){
   ? "to_jsonb(x) - ARRAY["+columns.map(x=>"'"+x+"'").join(",")+"]"
   : "to_jsonb(x)";
 }
+// Keep the JSONB column-removal expression inside parentheses BEFORE ::text.
+// Without them, ::text binds to ARRAY[...] and hashtextextended receives jsonb,
+// causing PostgreSQL SQLSTATE 42883 on installation/branch/warehouse/etc.
+export function mdSignatureSqlForTable(table){
+ const safe=table.replaceAll('"','""');
+ const textValue="("+preservedRowJsonExpression(table)+")::text";
+ return 'SELECT count(*)::text AS n,'+
+  'COALESCE(bit_xor(hashtextextended('+textValue+',0))::text,\'0\') AS xor,'+
+  'COALESCE(sum(hashtextextended('+textValue+',1)::numeric)::text,\'0\') AS total '+
+  'FROM public."'+safe+'" x'+(table==="role_permission"?" WHERE NOT (permission_code=ANY($1::text[]))":"");
+}
 async function signature(pool,exclusions=[]){
  const tables=(await pool.query(
  "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name"
  )).rows.map(x=>x.table_name).filter(x=>!exclusions.includes(x));
  const result={};
  for(const table of tables){
-  const safe=table.replaceAll('"','""');
-  const sql='SELECT count(*)::text AS n,'+
-   'COALESCE(bit_xor(hashtextextended('+preservedRowJsonExpression(table)+'::text,0))::text,\'0\') AS xor,'+
-   'COALESCE(sum(hashtextextended('+preservedRowJsonExpression(table)+'::text,1)::numeric)::text,\'0\') AS total '+
-   'FROM public."'+safe+'" x'+(table==="role_permission"?" WHERE NOT (permission_code=ANY($1::text[]))":"");
+  const sql=mdSignatureSqlForTable(table);
   result[table]=(await pool.query(sql,table==="role_permission"?[MD_PERMISSIONS]:[])).rows[0];
  }
  return result;
