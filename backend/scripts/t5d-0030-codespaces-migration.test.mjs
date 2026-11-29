@@ -137,9 +137,17 @@ test("0030 ledger schema is append-only and adds no alternate payment ledger",()
 });
 
 
+function isIsolatedPgCiDatabase(){
+ try{
+  const url=new URL(process.env.DATABASE_URL??"");
+  return process.env.ERP_DB_MIGRATION_TARGET==="ci" &&
+   ["postgresql:","postgres:"].includes(url.protocol) &&
+   ["localhost","127.0.0.1"].includes(url.hostname) &&
+   url.pathname==="/erp_ci" && ["5432","55433"].includes(url.port);
+ }catch{return false;}
+}
 test("T5-D inventory_scope_balance is parsed from real PostgreSQL catalog",{
- skip:!(process.env.ERP_DB_MIGRATION_TARGET==="ci"&&
-   /^postgres(?:ql)?:\\/\\/(?:[^@]+@)?(?:localhost|127\\.0\\.0\\.1):[0-9]+\\/erp_ci(?:\\?.*)?$/.test(process.env.DATABASE_URL??""))
+ skip:!isIsolatedPgCiDatabase()
 },async()=>{
  const {default:pg}=await import("pg");
  const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:1});
