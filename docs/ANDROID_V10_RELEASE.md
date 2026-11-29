@@ -1,0 +1,15 @@
+# ERP Android v10 (0.10.0) — protected release gate
+
+## Exact source and signed build
+- Source: repo phụ `khuongbinhinfo-a11y/erp` main **after** CI 7/7 + Codex CLEAN and authorized merge. The resulting SHA is selected at release time; never hardcode a guessed SHA.
+- Merge commit must contain `[erp-apk-v10]` to let the existing signed workflow auto-build **code 10 / name 0.10.0** from that exact main SHA; manual dispatch remains available.
+- Protected `android-release` environment uses the original ERP signer only; validate PKCS12 digest, cert fingerprint, APK package/version, SHA-256 and AAB.
+- New `erp-android-v10-stage.yml` accepts only a successful signed `workflow_run` and checks main SHA, seven green CI jobs, artifact checksums, signer, package and version before upload.
+- The isolated v10 OIDC Worker accepts protected GitHub identity matching repository, repository IDs, workflow_ref and audience; uses conditional immutable R2 put + full APK readback at `releases/10/erp-10.apk`. Staging **must not** update `releases/latest.json`.
+
+## Activation after staging
+- Record signed build run, staging run, exact source SHA, APK bytes/SHA-256, signer and readback in issue #46.
+- Update the public `erp-android-download` Worker allowlist **only with actual signed v10 hash, size and source** after immutable R2 artifact readback; include GET/HEAD/Range regression tests and verify live Worker binding.
+- Enforce owner release approval and Android device UAT (in-app version check, ticket, SHA, package/signature, install upgrade retaining session and offline drafts). Do **not** claim device PASS without evidence.
+- Publish immutable `releases/10/manifest.json`, then atomically CAS `releases/latest.json` from v9 to v10 via protected publisher with complete readback. If owner explicitly overrides UAT gate, record that exception and remaining unverified smoke; never silently bypass the gate.
+- Verify backend release SHA and live /health, then authenticated Android /v1/app/releases/latest, /ticket and /download Range; no backend migration or deploy is needed solely because OTA pointer changes.
