@@ -334,7 +334,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     if(!_canSettle||total==null||_branch==null||_warehouse==null||_shift==null)return;
     final cash=TextEditingController(text:erpNumberText(total));
     final bank=TextEditingController(text:'0');
-    final payment=await showDialog<Map<String,String>>(context:context,
+    final route=DialogRoute<Map<String,String>>(context:context,
       builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
         final preview=erpPosPaymentPreview(total,cash.text,bank.text);
         final valid=preview.error==null&&preview.shortage==BigInt.zero;
@@ -376,6 +376,10 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
               }):null,child:const Text('Xác nhận thanh toán')),
           ]);
       }));
+    final payment=await Navigator.of(context,rootNavigator:true).push(route);
+    // A popped dialog remains in the overlay during its reverse animation.
+    // Dispose controllers only after Flutter has detached all text fields.
+    await route.completed;
     cash.dispose();bank.dispose();
     if(payment==null||!mounted||!_canSettle)return;
     try{
