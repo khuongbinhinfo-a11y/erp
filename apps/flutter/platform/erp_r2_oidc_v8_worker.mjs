@@ -84,7 +84,7 @@ export default {
     const size=Number(request.headers.get("content-length"));
     if(!HEX.test(sha)||!Number.isSafeInteger(size)||size<1||size>MAX||
        request.headers.get("x-erp-signer-sha256")!==SIGNER||
-       request.headers.get("x-erp-version-code")!=="7"||
+       request.headers.get("x-erp-version-code")!=="8"||
        request.headers.get("x-erp-version-name")!=="0.8.0"||
        request.headers.get("content-type")!=="application/vnd.android.package-archive"||
        !request.body)return fail(400,"APK identity declaration mismatch");
