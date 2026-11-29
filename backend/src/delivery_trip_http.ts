@@ -194,13 +194,13 @@ export async function handleDeliveryTripHttp(req:IncomingMessage,res:ServerRespo
    const vehicleId=id(vehicleEdit[1]);
    if(raw.name===undefined&&raw.licensePlate===undefined&&raw.active===undefined)
      reject("VEHICLE_UPDATE_EMPTY");
+   if(raw.active!==undefined&&typeof raw.active!=="boolean")
+     reject("VEHICLE_ACTIVE_INVALID");
    const fields={
      ...(raw.name!==undefined?{name:str(raw.name,120)}:{}),
      ...(raw.licensePlate!==undefined?{licensePlate:str(raw.licensePlate,32)}:{}),
-     ...(raw.active!==undefined?{active:raw.active}:{})
+     ...(raw.active!==undefined?{active:raw.active as boolean}:{})
    };
-   if(fields.active!==undefined&&typeof fields.active!=="boolean")
-     reject("VEHICLE_ACTIVE_INVALID");
    const c=context(req,t,actor,rid,"delivery.vehicle.update",{...s,vehicleId,...fields});
    const result=await executeMutation(pool,c,{
      authorize:db=>permitted(db,t,actor!,s,true),
