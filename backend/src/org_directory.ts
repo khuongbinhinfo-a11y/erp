@@ -78,7 +78,7 @@ export async function createDirectoryWarehouse(pool:Pool,ctx:MutationContext){
     (await hasPermission(db,{installationId:ctx.installationId,actorId:ctx.actorId,
       permission:"catalog.read",branchId})),
   execute:async db=>{
-   const branch=await db.query(`SELECT 1 FROM branch WHERE installation_id=$1 AND id=$2
+   const branch=await db.query(`SELECT 1 FROM branch WHERE installation_id=$1 AND id=$2 AND active
      FOR SHARE`,[ctx.installationId,branchId]);
    if(!branch.rowCount)throw new DirectoryFault(404,"BRANCH_NOT_FOUND");
    const created=await db.query<{id:string}>(`
@@ -126,6 +126,12 @@ export async function updateDirectoryScope(pool:Pool,ctx:MutationContext,
    if(!old)throw new DirectoryFault(404,"SCOPE_NOT_FOUND");
    if(Number(old.revision)!==ctx.expectedRevision)
      throw new DirectoryFault(409,"REVISION_CONFLICT");
+   if(kind==="warehouses"&&active===true&&!old.active){
+    const parent=await db.query(
+      "SELECT 1 FROM branch WHERE installation_id=$1 AND id=$2 AND active FOR SHARE",
+      [ctx.installationId,old.branch_id]);
+    if(!parent.rowCount)throw new DirectoryFault(409,"BRANCH_INACTIVE");
+   }
    if(active===false&&old.active){
     if(kind==="branches"){
      const children=await db.query("SELECT 1 FROM warehouse WHERE installation_id=$1 AND branch_id=$2 AND active LIMIT 1",
