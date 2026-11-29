@@ -115,6 +115,47 @@ test("P0 auth HTTP: bootstrap once, login throttle, RBAC user grants, revoke, au
         warehousePayload,token,warehouseHeaders);
       assert.equal(newWarehouse.status,201,JSON.stringify(newWarehouse.body));
       const newWarehouseId=String(newWarehouse.body.id);
+      // Master-data lifecycle: owner-only, revision-bound, exact-key replay,
+      // reject branch retirement while a live warehouse exists.
+      const postPatch=async(path:string,payload:Record<string,unknown>,
+          revision:number,key="directory-update-"+randomUUID())=>
+        call(path,"PATCH",payload,token,{"idempotency-key":key,
+          "if-match":String(revision)});
+      const orgUpdated=await postPatch("/v1/admin/organization",
+        {displayName:"Synthetic ERP Tenant"},0);
+      assert.equal(orgUpdated.status,200,JSON.stringify(orgUpdated.body));
+      assert.equal(orgUpdated.body.organization.revision,1);
+      const renameBranch=await postPatch("/v1/admin/directory/branches/"+branchId,
+        {name:"Chi nhánh đã đổi tên"},0);
+      assert.equal(renameBranch.status,200,JSON.stringify(renameBranch.body));
+      assert.equal(renameBranch.body.resource.revision,1);
+      assert.equal((await postPatch("/v1/admin/directory/branches/"+branchId,
+        {active:false},1)).status,409,
+        "must retire active child warehouse first");
+      const renamingKey="warehouse-rename-"+randomUUID();
+      const renamedWarehouse=await postPatch("/v1/admin/directory/warehouses/"+newWarehouseId,
+        {name:"Kho đổi tên"},0,renamingKey);
+      assert.equal(renamedWarehouse.status,200,JSON.stringify(renamedWarehouse.body));
+      const renameReplay=await postPatch("/v1/admin/directory/warehouses/"+newWarehouseId,
+        {name:"Kho đổi tên"},0,renamingKey);
+      assert.equal(renameReplay.status,200);
+      assert.equal(renameReplay.body.resource.revision,1);
+      assert.equal((await postPatch("/v1/admin/directory/warehouses/"+newWarehouseId,
+        {name:"Phiên bản cũ"},0)).status,409);
+      assert.equal((await postPatch("/v1/admin/directory/warehouses/"+newWarehouseId,
+        {active:false},1)).status,200);
+      assert.equal((await postPatch("/v1/admin/directory/branches/"+branchId,
+        {active:false},1)).status,200);
+      assert.equal((await postPatch("/v1/admin/directory/warehouses/"+newWarehouseId,
+        {active:true},2)).status,409,
+        "inactive parent cannot accept reactivated warehouse");
+      assert.equal((await postPatch("/v1/admin/directory/branches/"+branchId,
+        {active:true},2)).status,200);
+      assert.equal((await postPatch("/v1/admin/directory/warehouses/"+newWarehouseId,
+        {active:true},2)).status,200);
+      const latestOrg=await call("/v1/admin/organization","GET",undefined,token);
+      assert.equal(latestOrg.body.organization.displayName,"Synthetic ERP Tenant");
+      assert.equal(latestOrg.body.organization.revision,1);
       const freshSession=await call("/v1/auth/session","GET",undefined,token);
       assert.equal(freshSession.status,200);
       assert.ok((freshSession.body.grants as any[]).some(x=>
