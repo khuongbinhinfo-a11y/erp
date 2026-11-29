@@ -67,10 +67,20 @@ test("0031 Master Data: unit, vehicle, location and lot corrections preserve imm
   assert.equal(retired.status,200,JSON.stringify(retired.data));
   assert.equal(retired.data.resource.active,false);
   assert.equal(retired.data.resource.toBase,"24.000000");
+  const rawSku=`INSERT INTO catalog_sell_sku
+    (installation_id,branch_id,product_id,sku,unit_code,conversion_to_base)
+    VALUES($1,$2,$3,'MST01-BOX','thung',24)`;
+  await assert.rejects(db.query(rawSku,[t,b,p]),
+    /ACTIVE_SKU_REQUIRES_ACTIVE_UNIT/);
+
   assert.equal((await mutate("/v1/catalog/r1/units/"+row.id,
    {branchId:b,active:true},0,undefined,"PATCH")).status,409);
   assert.equal((await mutate("/v1/catalog/r1/units/"+row.id,
    {branchId:b,active:true},1,undefined,"PATCH")).status,200);
+  await db.query(rawSku,[t,b,p]);
+  assert.equal((await mutate("/v1/catalog/r1/units/"+row.id,
+   {branchId:b,active:false,reason:"Thử ngừng khi SKU còn dùng"},2,undefined,"PATCH")).status,409);
+
   // Vehicle can be renamed/disabled without rewriting trip facts.
   const vehicle=await mutate("/v1/delivery/vehicles",
    {branchId:b,warehouseId:w,code:"XE99",name:"Xe số một",licensePlate:"59A-12345"});
