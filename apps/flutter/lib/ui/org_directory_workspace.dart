@@ -19,6 +19,9 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
  int _loadGeneration=0;
  String? error;
  bool busy=false,loading=false;
+ String statusFilter='all';
+ bool scopeVisible(IdentityScope x)=>statusFilter=='all'||
+  (statusFilter=='active'?x.active:!x.active);
  final Map<String,String> keys={};
  @override void initState(){super.initState();load();}
  String accessStamp(IdentitySession session){
@@ -319,6 +322,15 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
      icon:const Icon(Icons.add_business_outlined),label:const Text('Thêm chi nhánh')),
     if(!widget.policyOnly)FilledButton.icon(onPressed:busy||loading||branches.isEmpty?null:createWarehouse,
      icon:const Icon(Icons.warehouse_outlined),label:const Text('Thêm kho')),
+    if(!widget.policyOnly)SizedBox(width:182,child:DropdownButtonFormField<String>(
+      initialValue:statusFilter,
+      decoration:const InputDecoration(labelText:'Trạng thái',isDense:true),
+      items:const [
+        DropdownMenuItem(value:'all',child:Text('Tất cả')),
+        DropdownMenuItem(value:'active',child:Text('Đang hoạt động')),
+        DropdownMenuItem(value:'inactive',child:Text('Đã ngừng')),
+      ],onChanged:(v){if(v!=null)setState(()=>statusFilter=v);},
+    )),
     IconButton(onPressed:busy?null:load,tooltip:'Tải lại chi nhánh/kho',
      icon:const Icon(Icons.refresh)),
    ]),
@@ -327,7 +339,7 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
      child:Text(error!,style:const TextStyle(color:Colors.red))),
    const SizedBox(height:16),
    if(!widget.policyOnly)const Text('Danh sách chi nhánh',style:TextStyle(fontWeight:FontWeight.bold)),
-   if(!widget.policyOnly)...branches.map((b)=>ListTile(dense:true,leading:const Icon(Icons.business_outlined),
+   if(!widget.policyOnly)...branches.where(scopeVisible).map((b)=>ListTile(dense:true,leading:const Icon(Icons.business_outlined),
     title:Text(b.name),subtitle:Text('${b.code=='MAIN'?'Chi nhánh mặc định':'Mã: ${b.code}'} · ${b.active?'Hoạt động':'Đã ngừng'}'),
     trailing:IconButton(tooltip:'Sửa / ngừng / mở lại chi nhánh',
      onPressed:busy?null:()=>editScope(b,warehouse:false),icon:const Icon(Icons.edit_outlined)))),
@@ -335,7 +347,7 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
    Text(widget.policyOnly?'Kho được cấp quyền':'Kho trực thuộc',
     style:const TextStyle(fontWeight:FontWeight.bold)),
    if(warehouses.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('Chưa có kho.')),
-   ...warehouses.map((w){
+   ...warehouses.where((w)=>widget.policyOnly||scopeVisible(w)).map((w){
     final branch=branches.where((b)=>b.id==w.branchId).firstOrNull;
     final canTrack=widget.session.grants.any((g)=>g.permission=='catalog.read'&&g.branchId==w.branchId)
       &&widget.session.grants.any((g)=>g.permission=='inventory.read'&&
