@@ -365,6 +365,8 @@ DECLARE src record; prior_delivery numeric; prior_return numeric;
  current_qty numeric; remaining_qty numeric; total_delivered numeric:=0;
  total_remaining numeric:=0; source_count integer:=0; actual_count integer;
  posted_amount numeric; posted_count integer;
+ commercial_version integer;price_line_count integer;invalid_price_lines integer;
+ expected_amount numeric;
 BEGIN
  SELECT count(*),coalesce(sum(amount),0) INTO posted_count,posted_amount
  FROM customer_receivable_ledger WHERE installation_id=NEW.installation_id
@@ -432,8 +434,60 @@ BEGIN
  THEN RAISE EXCEPTION 'Partial delivery requires delivered and remaining quantity'; END IF;
  IF NEW.result IN ('FAILED','RESCHEDULED') AND total_delivered<>0
  THEN RAISE EXCEPTION 'Failed delivery cannot record delivered quantity'; END IF;
+ -- Match the server's cumulative, half-up VND prorating against immutable
+ -- confirmed order-line prices. A matching forged SALE ledger is not enough.
+ -- Scope every source to this stop's confirmed order version and the
+ -- immutable dispatch lines. No PII, mutable price list or client price.
+ SELECT order_version INTO commercial_version FROM delivery_trip_stop
+ WHERE installation_id=NEW.installation_id AND branch_id=NEW.branch_id
+  AND trip_id=NEW.trip_id AND order_id=NEW.order_id;
+ WITH delivered_by_line AS (
+  SELECT dl.order_line_no,
+   coalesce(sum(al.quantity_base) FILTER (WHERE a.attempt_no<NEW.attempt_no),0)
+     AS prior_base,
+   coalesce(sum(al.quantity_base) FILTER (WHERE a.id=NEW.id),0)
+     AS fresh_base
+  FROM sales_trip_dispatch h JOIN sales_trip_dispatch_line dl
+    ON dl.installation_id=h.installation_id AND dl.branch_id=h.branch_id
+     AND dl.dispatch_id=h.id
+  JOIN delivery_trip_attempt_line al
+    ON al.installation_id=dl.installation_id AND al.branch_id=dl.branch_id
+     AND al.dispatch_id=dl.dispatch_id AND al.source_line=dl.source_line
+  JOIN delivery_trip_attempt a ON a.installation_id=al.installation_id
+    AND a.branch_id=al.branch_id AND a.id=al.attempt_id
+  WHERE h.installation_id=NEW.installation_id AND h.branch_id=NEW.branch_id
+   AND h.order_id=NEW.order_id AND h.version_no=commercial_version
+   AND a.trip_id=NEW.trip_id AND a.order_id=NEW.order_id
+   AND (a.id=NEW.id OR a.attempt_no<NEW.attempt_no)
+  GROUP BY dl.order_line_no
+ ), priced_lines AS (
+  SELECT ol.line_no,ol.line_total,
+   CASE WHEN ol.pricing_engine='R1'
+     THEN (ol.price_snapshot->>'normalizedBaseQuantity')::numeric
+    WHEN ol.unit_code=p.base_unit THEN ol.quantity::numeric
+    ELSE NULL END AS ordered_base,
+   coalesce(dl.prior_base,0) AS prior_base,
+   coalesce(dl.fresh_base,0) AS fresh_base
+  FROM sales_order_line ol JOIN catalog_product p
+    ON p.installation_id=ol.installation_id AND p.branch_id=ol.branch_id
+     AND p.id=ol.product_id
+  LEFT JOIN delivered_by_line dl ON dl.order_line_no=ol.line_no
+  WHERE ol.installation_id=NEW.installation_id AND ol.branch_id=NEW.branch_id
+   AND ol.order_id=NEW.order_id AND ol.version_no=commercial_version
+ )
+ SELECT count(*),
+  count(*) FILTER (WHERE ordered_base IS NULL OR ordered_base<=0
+     OR prior_base+fresh_base>ordered_base),
+  coalesce(sum(
+   round(line_total*(prior_base+fresh_base)/nullif(ordered_base,0),0)-
+   round(line_total*prior_base/nullif(ordered_base,0),0)
+  ),0)
+ INTO price_line_count,invalid_price_lines,expected_amount FROM priced_lines;
+ IF commercial_version IS NULL OR price_line_count=0 OR invalid_price_lines<>0
+  OR expected_amount IS DISTINCT FROM NEW.amount
+ THEN RAISE EXCEPTION 'Delivery attempt amount differs from confirmed line prices'; END IF;
  RETURN NULL;
-END $$;
+END $;
 CREATE CONSTRAINT TRIGGER t5d_attempt_commit_guard AFTER INSERT ON delivery_trip_attempt
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION erp_t5d_attempt_commit_guard();
 

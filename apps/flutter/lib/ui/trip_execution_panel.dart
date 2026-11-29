@@ -17,7 +17,9 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   g.permission==permission&&g.branchId==widget.branchId&&
   (!warehouse||g.warehouseId==widget.warehouseId));
  bool get manager=>has('delivery.update')&&has('inventory.read',warehouse:true);
- bool get driver=>has('delivery.execute')&&has('inventory.read',warehouse:true);
+ // A permission alone does not mean this actor drives the selected trip.
+ bool get driver=>execution?['assignedDriver']==true&&
+  has('delivery.execute')&&has('inventory.read',warehouse:true);
  bool get warehouseStaff=>has('delivery.update')&&has('inventory.post',warehouse:true);
  bool get collector=>has('delivery.cod.handover')&&has('finance.payments.record')&&
   has('inventory.read',warehouse:true);

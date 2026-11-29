@@ -120,6 +120,41 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   assert.equal(stop.lines.length,1);
   assert.equal(stop.lines[0].issuedBase,"4.000000");
   const src={dispatchId,sourceLine:1};
+  assert.equal(read.data.execution.assignedDriver,true,
+   "driver identity is bound to the canonical employee account");
+  // Regression for Codex P2: direct SQL can match a forged SALE ledger and
+  // quantity yet must still fail COMMIT against the confirmed price snapshot.
+  for(const forgedAmount of ["0","9000"]){
+   const conn=await db.connect();
+   try{
+    await conn.query("BEGIN");
+    const forgedId=randomUUID(),reqId="forged-"+randomUUID();
+    await conn.query(`INSERT INTO delivery_trip_attempt
+     (installation_id,branch_id,id,trip_id,order_id,attempt_no,result,
+      amount,actor_id,request_id)
+     VALUES($1,$2,$3,$4,$5,1,'DELIVERED_PARTIAL',$6::numeric,$7,$8)`,
+     [t,b,forgedId,tripId,orderId,forgedAmount,owner,reqId]);
+    await conn.query(`INSERT INTO delivery_trip_attempt_line
+     (installation_id,branch_id,attempt_id,dispatch_id,source_line,quantity_base)
+     VALUES($1,$2,$3,$4,1,1::numeric)`,[t,b,forgedId,dispatchId]);
+    if(forgedAmount!=="0"){
+     await conn.query(`INSERT INTO customer_receivable_ledger
+      (installation_id,branch_id,customer_id,order_id,kind,source_id,
+       amount,actor_id,request_id)
+      VALUES($1,$2,$3,$4,'SALE',$5,$6::numeric,$7,$8)`,
+      [t,b,customer.data.id,orderId,forgedId,forgedAmount,owner,reqId]);
+    }
+    await assert.rejects(conn.query("COMMIT"),
+     /Delivery attempt amount differs from confirmed line prices/);
+   }finally{
+    await conn.query("ROLLBACK").catch(()=>undefined);
+    conn.release();
+   }
+  }
+  const fraud=await db.query<{n:string}>(`
+    SELECT count(*)::text AS n FROM delivery_trip_attempt
+    WHERE installation_id=$1 AND branch_id=$2 AND trip_id=$3`,[t,b,tripId]);
+  assert.equal(fraud.rows[0]!.n,"0","forged attempts fully rollback");
   const attemptBody={...body,orderId,result:"DELIVERED_PARTIAL",
    lines:[{...src,deliveredBase:"2"}]};
   const attemptKey="attempt-"+randomUUID();

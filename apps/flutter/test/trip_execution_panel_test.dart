@@ -17,6 +17,7 @@ void main(){
  testWidgets('T5-D mobile detail is read-only, and cancelled execution sheets never post',
  (tester)async{
   var writes=0,reads=0;
+  var isAssignedDriver=true;
   final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
    httpClient:MockClient((req)async{
     if(req.method!='GET')writes++;
@@ -30,6 +31,7 @@ void main(){
     return http.Response(jsonEncode({'execution':{
      'tripId':t,'tripNo':'TG-20261128-000001','status':'DEPARTED','revision':3,
      'driverId':'66666666-6666-4666-8666-666666666666',
+     'assignedDriver':isAssignedDriver,
      'collections':[],
      'stops':[{
       'orderId':o,'revision':5,'sequenceNo':1,'customerName':'Khách giao',
@@ -76,5 +78,15 @@ void main(){
    expect(tester.takeException(),isNull,reason:'No disposed controller during reverse animation');
    expect(writes,0,reason:'Cancelled action cannot create a server mutation');
   }
+  // Dispatcher/owner can have delivery.execute without being assigned driver.
+  // A refreshed trip must not offer driver-only attempt or COD controls.
+  isAssignedDriver=false;
+  await tester.tap(find.text('Đối chiếu'));
+  await tester.pumpAndSettle();
+  expect(reads,2);
+  expect(find.text('Xác nhận giao'),findsNothing);
+  expect(find.text('Thu COD'),findsNothing);
+  expect(find.text('Nhập trả'),findsOneWidget);
+  expect(writes,0);
  });
 }

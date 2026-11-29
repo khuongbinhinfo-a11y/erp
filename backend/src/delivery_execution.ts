@@ -207,6 +207,7 @@ export async function executionRead(db:PoolClient,c:MutationContext,s:Scope){
  GROUP BY c.id,c.order_id,c.amount,c.collected_at,p.method ORDER BY c.collected_at,c.id`,[c.installationId,s.branchId,s.tripId]);
  return {tripId:s.tripId,tripNo:tr.tripNo,revision:tr.revision,
   status:departure.rowCount?"DEPARTED":tr.status,driverId:tr.driverId,
+  assignedDriver:tr.driverUserId===c.actorId&&tr.driverActive&&tr.driverEmployeeActive,
   stops:out,collections:money.rows};
 }
 async function orderPriceIncrement(db:PoolClient,c:MutationContext,s:Scope,stop:Stop,
