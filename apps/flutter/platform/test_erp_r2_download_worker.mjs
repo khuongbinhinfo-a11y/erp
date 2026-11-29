@@ -170,7 +170,7 @@ test("v4 latest relay verifies published manifest only when pointer is approved 
   assert.equal((await worker.fetch(new Request(BASE+"/releases/latest.json"),mismatched)).status,409);
 });
 test("arbitrary R2 files, writes and queries are denied",async()=>{
-  for(const path of ["/releases/10/erp-10.apk","/releases/2/manifest.json","/private","/releases/latest.json?a=1"]){
+  for(const path of ["/releases/11/erp-11.apk","/releases/2/manifest.json","/private","/releases/latest.json?a=1"]){
     assert.equal((await worker.fetch(new Request(BASE+path),env)).status,404);
   }
   for(const method of ["POST","PUT","DELETE"])assert.equal(
