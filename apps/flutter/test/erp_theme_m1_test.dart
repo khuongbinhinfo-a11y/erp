@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride,TargetPlatform;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:erp_distribution/main.dart';
 import 'package:erp_distribution/ui/erp_shell.dart';
@@ -43,6 +44,8 @@ void main(){
 
   testWidgets('mobile nav five permitted destinations and theme switch preserves search',(tester)async{
     SharedPreferences.setMockInitialValues({});
+    debugDefaultTargetPlatformOverride=TargetPlatform.android;
+    addTearDown(()=>debugDefaultTargetPlatformOverride=null);
     tester.view.devicePixelRatio=1;
     tester.view.physicalSize=const Size(360,760);
     addTearDown(tester.view.resetPhysicalSize);

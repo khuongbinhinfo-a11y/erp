@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride,TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:erp_distribution/main.dart';
 import 'package:erp_distribution/ui/erp_shell.dart';
@@ -18,6 +19,8 @@ void main() {
   });
 
   testWidgets('Android bottom navigation prioritizes daily workflows and groups menu', (tester) async {
+    debugDefaultTargetPlatformOverride=TargetPlatform.android;
+    addTearDown(()=>debugDefaultTargetPlatformOverride=null);
     tester.view.devicePixelRatio=1;
     tester.view.physicalSize=const Size(390,844);
     addTearDown(tester.view.resetPhysicalSize);
@@ -45,6 +48,8 @@ void main() {
   });
 
   testWidgets('Android menu filters groups by RBAC and opens typed pages', (tester) async {
+    debugDefaultTargetPlatformOverride=TargetPlatform.android;
+    addTearDown(()=>debugDefaultTargetPlatformOverride=null);
     tester.view.devicePixelRatio=1;
     tester.view.physicalSize=const Size(360,740);
     addTearDown(tester.view.resetPhysicalSize);
@@ -70,6 +75,23 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('erp-mobile-more-products')));
     await tester.pumpAndSettle();
     expect(find.text('Sản phẩm'),findsWidgets);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('Web mobile keeps original bottom tabs without Android workflow menu',(tester)async{
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(390,844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const ErpApp(previewMode:true));
+    expect(find.byKey(const ValueKey('erp-mobile-CompanySection.products')),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-CompanySection.customers')),findsOneWidget);
+    expect(find.byKey(const ValueKey('erp-mobile-CompanySection.warehouses')),findsNothing);
+    expect(find.byKey(const ValueKey('erp-mobile-4')),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('erp-mobile-more')));
+    await tester.pumpAndSettle();
+    expect(find.text('Thêm'),findsWidgets);
+    expect(find.text('Menu ERP'),findsNothing);
     expect(tester.takeException(),isNull);
   });
 
