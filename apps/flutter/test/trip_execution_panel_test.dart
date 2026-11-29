@@ -174,4 +174,80 @@ void main(){
   expect(await store.deliveryPending(scope,t),isNull);
   expect(find.byKey(const ValueKey('trip-execution-retry-pending')),findsNothing);
  });
+
+ test('T5-D reschedule formatter strips microseconds but keeps UTC milliseconds',(){
+  final exact=DateTime.utc(2026,11,30,10,20,30,123,456);
+  expect(formatTripRescheduleTimestamp(exact),'2026-11-30T10:20:30.123Z');
+  expect(formatTripRescheduleTimestamp(DateTime.utc(2026,11,30,10,20,30)),
+   '2026-11-30T10:20:30.000Z');
+ });
+
+ testWidgets('T5-D choosing default next-day reschedule posts a valid 3-digit UTC time',
+ (tester)async{
+  var posts=0;
+  String? sentTime;
+  final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+   localStore:ErpLocalStore(_MemoryDriver()),httpClient:MockClient((req)async{
+    if(req.method=='GET'&&req.url.path=='/v1/delivery/execution/read'){
+     return http.Response(jsonEncode({'execution':{
+      'tripId':t,'tripNo':'TG-001','status':'DEPARTED','revision':3,
+      'driverId':d,'assignedDriver':true,'collections':[],
+      'stops':[{
+       'orderId':o,'revision':5,'sequenceNo':1,
+       'customerName':'Khách A','documentNo':'SO-001',
+       'deliveryAddress':'Đường A','remaining':'1000',
+       'attempts':[],
+       'lines':[{'dispatchId':d,'sourceLine':1,'productName':'Hàng A',
+        'baseUnit':'cai','issuedBase':'1.000000','deliveredBase':'0.000000',
+        'returnedBase':'0.000000','onVehicleBase':'1.000000'}],
+      }],
+     }}),200,headers:const {'content-type':'application/json'});
+    }
+    if(req.method=='POST'&&req.url.path=='/v1/delivery/execution/attempt'){
+     posts++;
+     final payload=Map<String,dynamic>.from(jsonDecode(req.body) as Map);
+     sentTime=payload['rescheduledFor'] as String?;
+     if(sentTime==null||!RegExp(r'\.[0-9]{3}Z$').hasMatch(sentTime!)){
+      return http.Response('{"error":{"code":"DELIVERY_ATTEMPT_TIME_INVALID"}}',400,
+       headers:const {'content-type':'application/json'});
+     }
+     return http.Response('{"id":"ack"}',201,
+      headers:const {'content-type':'application/json'});
+    }
+    if(req.method=='POST'&&req.url.path=='/v1/delivery/execution/recovery'){
+     return http.Response('{"receipt":null}',200,
+      headers:const {'content-type':'application/json'});
+    }
+    return http.Response('{}',404);
+   }));
+  addTearDown(client.dispose);
+  final session=IdentitySession(actorId:'driver',token:'test-token',
+   installationId:'install-test',
+   expiresAt:DateTime.now().add(const Duration(hours:2)),grants:[
+    IdentityGrant(roleId:'d',permission:'delivery.execute',branchId:b),
+    IdentityGrant(roleId:'r',permission:'inventory.read',branchId:b,warehouseId:w),
+   ]);
+  tester.view.physicalSize=const Size(420,900);
+  tester.view.devicePixelRatio=1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(MaterialApp(theme:erpTheme(touch:true),
+   home:Scaffold(body:SingleChildScrollView(child:TripExecutionPanel(
+    client:client,session:session,branchId:b,warehouseId:w,tripId:t)))));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('exec-stop-$o')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Xác nhận giao'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Giao đủ hàng xuất').last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Hẹn giao lại').last);
+  await tester.pumpAndSettle();
+  expect(find.textContaining('Ngày giao lại:'),findsWidgets);
+  await tester.tap(find.text('Xác nhận kết quả giao'));
+  await tester.pumpAndSettle();
+  expect(posts,1);
+  expect(sentTime,matches(RegExp(r'\.[0-9]{3}Z$')));
+  expect(tester.takeException(),isNull);
+ });
 }

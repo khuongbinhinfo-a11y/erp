@@ -1,6 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'identity_client.dart';
 
+/// Server contract accepts exactly three fractional digits, not Dart native
+/// microseconds. Truncate to millisecond precision before ISO formatting.
+String formatTripRescheduleTimestamp(DateTime value){
+ final utc=DateTime.fromMillisecondsSinceEpoch(
+  value.toUtc().millisecondsSinceEpoch,isUtc:true);
+ final iso=utc.toIso8601String();
+ return iso.contains('.')?iso:iso.replaceFirst('Z','.000Z');
+}
+
 /// Chuyến đã khóa: chỉ đọc số lượng server, không giả lập chứng từ/offline ACK.
 class TripExecutionPanel extends StatefulWidget{
  final ErpIdentityClient client;final IdentitySession session;
@@ -106,10 +115,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
    if(mounted)setState(()=>busy=false);
   }
  }
- String _stamp(DateTime dt){
-  final value=dt.toUtc().toIso8601String();
-  return value.contains('.')?value:value.replaceFirst('Z','.000Z');
- }
+ String _stamp(DateTime dt)=>formatTripRescheduleTimestamp(dt);
  List<Map<String,dynamic>> available(Map<String,dynamic> stop){
   final lines=(stop['lines'] as List?)??[];
   return lines.map((x)=>Map<String,dynamic>.from(x as Map))
