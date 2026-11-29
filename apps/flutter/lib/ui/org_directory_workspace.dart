@@ -106,8 +106,8 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> createWarehouse()async{
-  final branches=directory?.branches??[];
-  if(branches.isEmpty){notice('Cần tạo chi nhánh trước.',bad:true);return;}
+  final branches=(directory?.branches??[]).where((b)=>b.active).toList();
+  if(branches.isEmpty){notice('Cần chi nhánh đang hoạt động trước.',bad:true);return;}
   String selected=branches.first.id;
   final branchId=await showDialog<String>(context:context,
    builder:(dialog)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
@@ -140,6 +140,81 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
  Future<IdentitySession?> latestSession()async{
   try{return await widget.client.restore(widget.session.token);}
   on ErpApiError catch(e){notice(e.message,bad:true);return null;}
+ }
+
+ Future<void> editCompany()async{
+  final current=organization;
+  if(current==null||busy)return;
+  final revision=(current['revision'] as num?)?.toInt()??0;
+  final name=TextEditingController(text:current['displayName']?.toString()??'');
+  try{
+   final value=await showDialog<String>(context:context,
+    builder:(dialog)=>AlertDialog(
+     title:const Text('Sửa tên doanh nghiệp'),
+     content:SizedBox(width:400,child:TextField(
+      controller:name,maxLength:160,
+      decoration:const InputDecoration(labelText:'Tên hiển thị'))),
+     actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Hủy')),
+      FilledButton(onPressed:()=>Navigator.pop(dialog,name.text.trim()),
+       child:const Text('Lưu'))]));
+   if(value==null||!mounted)return;
+   if(value.isEmpty){notice('Tên doanh nghiệp không được để trống.',bad:true);return;}
+   final payload={'displayName':value};
+   setState(()=>busy=true);
+   try{
+    await widget.client.updateOrganization(widget.session.token,
+     displayName:value,revision:revision,
+     key:requestKey('org-display',payload,revision:revision));
+    acknowledgeKey('org-display',payload,revision:revision);
+    notice('Đã lưu tên doanh nghiệp.');await load();
+   }on ErpApiError catch(e){notice(e.message,bad:true);await load();}
+   catch(_){notice('Chưa xác nhận kết quả. Hãy tải lại trước khi thử.',bad:true);await load();}
+   finally{if(mounted)setState(()=>busy=false);}
+  }finally{name.dispose();}
+ }
+ Future<void> editScope(IdentityScope scope,{required bool warehouse})async{
+  if(busy)return;
+  final name=TextEditingController(text:scope.name);
+  var active=scope.active;
+  try{
+   final changed=await showDialog<Map<String,dynamic>>(context:context,
+    builder:(dialog)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+     title:Text(warehouse?'Sửa kho':'Sửa chi nhánh'),
+     content:SizedBox(width:430,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text('Mã nội bộ: ${scope.code}. Không đổi mã để giữ chứng từ cũ.',
+       style:const TextStyle(fontSize:12)),
+      const SizedBox(height:8),
+      TextField(controller:name,maxLength:160,
+       decoration:const InputDecoration(labelText:'Tên hiển thị')),
+      SwitchListTile(contentPadding:EdgeInsets.zero,
+       title:const Text('Đang hoạt động'),value:active,
+       onChanged:(v)=>refresh(()=>active=v)),
+      const Text('Ngừng hoạt động không xóa lịch sử. Kho còn tồn hoặc chuyến chưa kết thúc phải xử lý trước.',
+       style:TextStyle(fontSize:12)),
+     ])),
+     actions:[
+      TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Hủy')),
+      FilledButton(onPressed:()=>Navigator.pop(dialog,{
+       'name':name.text.trim(),'active':active}),child:const Text('Lưu')),
+     ])));
+   if(changed==null||!mounted)return;
+   if((changed['name'] as String).isEmpty){
+    notice('Tên không được để trống.',bad:true);return;
+   }
+   final kind=warehouse?'warehouses':'branches';
+   final action='directory/$kind/${scope.id}';
+   setState(()=>busy=true);
+   try{
+    await widget.client.updateOrgDirectory(widget.session.token,
+     kind:kind,id:scope.id,revision:scope.revision,fields:changed,
+     key:requestKey(action,changed,revision:scope.revision));
+    acknowledgeKey(action,changed,revision:scope.revision);
+    notice('Đã cập nhật trên máy chủ.');await load();
+    await widget.onScopesChanged?.call();
+   }on ErpApiError catch(e){notice(e.message,bad:true);await load();}
+   catch(_){notice('Chưa xác nhận kết quả. Tải lại danh sách trước khi thử.',bad:true);await load();}
+   finally{if(mounted)setState(()=>busy=false);}
+  }finally{name.dispose();}
  }
  Future<void> policy(IdentityScope warehouse)async{
   final b=warehouse.branchId;
@@ -236,6 +311,8 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
      title:Text(organization!['displayName']?.toString()??'',
       style:const TextStyle(fontWeight:FontWeight.w700)),
      subtitle:Text('Doanh nghiệp · Mã cài đặt: ${organization!['code']??''}'),
+     trailing:IconButton(tooltip:'Sửa tên doanh nghiệp',
+      onPressed:busy?null:editCompany,icon:const Icon(Icons.edit_outlined)),
     )),
    Wrap(spacing:10,runSpacing:8,children:[
     if(!widget.policyOnly)FilledButton.icon(onPressed:busy||loading?null:createBranch,
@@ -251,7 +328,9 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
    const SizedBox(height:16),
    if(!widget.policyOnly)const Text('Danh sách chi nhánh',style:TextStyle(fontWeight:FontWeight.bold)),
    if(!widget.policyOnly)...branches.map((b)=>ListTile(dense:true,leading:const Icon(Icons.business_outlined),
-    title:Text(b.name),subtitle:Text(b.code=='MAIN'?'Chi nhánh mặc định':'Mã: ${b.code}'))),
+    title:Text(b.name),subtitle:Text('${b.code=='MAIN'?'Chi nhánh mặc định':'Mã: ${b.code}'} · ${b.active?'Hoạt động':'Đã ngừng'}'),
+    trailing:IconButton(tooltip:'Sửa / ngừng / mở lại chi nhánh',
+     onPressed:busy?null:()=>editScope(b,warehouse:false),icon:const Icon(Icons.edit_outlined)))),
    if(!widget.policyOnly)const Divider(),
    Text(widget.policyOnly?'Kho được cấp quyền':'Kho trực thuộc',
     style:const TextStyle(fontWeight:FontWeight.bold)),
@@ -264,8 +343,10 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
     return Padding(padding:const EdgeInsets.symmetric(vertical:4),
      child:Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(
       crossAxisAlignment:CrossAxisAlignment.start,children:[
-       Text(w.name,style:const TextStyle(fontWeight:FontWeight.w700)),
-       Text('${w.code=='MAIN'?'Kho mặc định':'Mã ${w.code}'} · ${branch?.name??"Chi nhánh chưa xác định"}',
+       Row(children:[Expanded(child:Text(w.name,style:const TextStyle(fontWeight:FontWeight.w700))),
+        if(!widget.policyOnly)IconButton(tooltip:'Sửa / ngừng / mở lại kho',
+         onPressed:busy?null:()=>editScope(w,warehouse:true),icon:const Icon(Icons.edit_outlined))]),
+       Text('${w.code=='MAIN'?'Kho mặc định':'Mã ${w.code}'} · ${branch?.name??"Chi nhánh chưa xác định"} · ${w.active?'Hoạt động':'Đã ngừng'}',
         style:const TextStyle(fontSize:12)),
        const SizedBox(height:6),
        if(widget.policyOnly)Wrap(spacing:8,runSpacing:6,children:[
