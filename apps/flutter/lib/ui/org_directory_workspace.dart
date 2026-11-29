@@ -149,16 +149,16 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
   final current=organization;
   if(current==null||busy)return;
   final revision=(current['revision'] as num?)?.toInt()??0;
-  final name=TextEditingController(text:current['displayName']?.toString()??'');
-  try{
+  var companyName=current['displayName']?.toString()??'';
    final value=await showDialog<String>(context:context,
     builder:(dialog)=>AlertDialog(
      title:const Text('Sửa tên doanh nghiệp'),
-     content:SizedBox(width:400,child:TextField(
-      controller:name,maxLength:160,
-      decoration:const InputDecoration(labelText:'Tên hiển thị'))),
+     content:SizedBox(width:400,child:TextFormField(
+      initialValue:companyName,maxLength:160,
+      decoration:const InputDecoration(labelText:'Tên hiển thị'),
+      onChanged:(v)=>companyName=v)),
      actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Hủy')),
-      FilledButton(onPressed:()=>Navigator.pop(dialog,name.text.trim()),
+      FilledButton(onPressed:()=>Navigator.pop(dialog,companyName.trim()),
        child:const Text('Lưu'))]));
    if(value==null||!mounted)return;
    if(value.isEmpty){notice('Tên doanh nghiệp không được để trống.',bad:true);return;}
@@ -173,13 +173,11 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
    }on ErpApiError catch(e){notice(e.message,bad:true);await load();}
    catch(_){notice('Chưa xác nhận kết quả. Hãy tải lại trước khi thử.',bad:true);await load();}
    finally{if(mounted)setState(()=>busy=false);}
-  }finally{name.dispose();}
  }
  Future<void> editScope(IdentityScope scope,{required bool warehouse})async{
   if(busy)return;
-  final name=TextEditingController(text:scope.name);
+  var updatedName=scope.name;
   var active=scope.active;
-  try{
    final changed=await showDialog<Map<String,dynamic>>(context:context,
     builder:(dialog)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
      title:Text(warehouse?'Sửa kho':'Sửa chi nhánh'),
@@ -187,8 +185,9 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
       Text('Mã nội bộ: ${scope.code}. Không đổi mã để giữ chứng từ cũ.',
        style:const TextStyle(fontSize:12)),
       const SizedBox(height:8),
-      TextField(controller:name,maxLength:160,
-       decoration:const InputDecoration(labelText:'Tên hiển thị')),
+      TextFormField(initialValue:scope.name,maxLength:160,
+       decoration:const InputDecoration(labelText:'Tên hiển thị'),
+       onChanged:(v)=>updatedName=v),
       SwitchListTile(contentPadding:EdgeInsets.zero,
        title:const Text('Đang hoạt động'),value:active,
        onChanged:(v)=>refresh(()=>active=v)),
@@ -198,7 +197,7 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
      actions:[
       TextButton(onPressed:()=>Navigator.pop(dialog),child:const Text('Hủy')),
       FilledButton(onPressed:()=>Navigator.pop(dialog,{
-       'name':name.text.trim(),'active':active}),child:const Text('Lưu')),
+       'name':updatedName.trim(),'active':active}),child:const Text('Lưu')),
      ])));
    if(changed==null||!mounted)return;
    if((changed['name'] as String).isEmpty){
@@ -217,7 +216,6 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
    }on ErpApiError catch(e){notice(e.message,bad:true);await load();}
    catch(_){notice('Chưa xác nhận kết quả. Tải lại danh sách trước khi thử.',bad:true);await load();}
    finally{if(mounted)setState(()=>busy=false);}
-  }finally{name.dispose();}
  }
  Future<void> policy(IdentityScope warehouse)async{
   final b=warehouse.branchId;
