@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {BASE,RELEASE,BUCKET_S3_NAME,checkVersions,assertExactOperatorMigrationFiles,
  assertT5dSchemaState,preservedRowJsonExpression,checkPrimaryMainSha,
- checkOperator,canonicalRemote} from "./t5d-0030-codespaces-migration.mjs";
+ checkOperator,canonicalRemote,verifyOverrideGrants} from "./t5d-0030-codespaces-migration.mjs";
 
 test("T5-D operator pins exactly 29 migrations before 0030",()=>{
  assert.equal(BASE.length,29);
@@ -47,6 +47,23 @@ test("T5-D only permits authenticated primary main and separate 0030 owner appro
  assert.doesNotThrow(()=>checkOperator(approved,"main",sha,remote,[],true));
  assert.throws(()=>checkPrimaryMainSha("b".repeat(40),sha),/MOVED/);
 });
+test("T5-D post-migration check also verifies owner permissions",async()=>{
+ const script=readFileSync(new URL("./t5d-0030-codespaces-migration.mjs",import.meta.url),"utf8");
+ assert.match(script,/if\(v\.length===30\)[\s\S]{0,200}verifyOverrideGrants\(pool,"after"\)/);
+ let queries=0;
+ const okay={query:async(sql,args)=>{
+   queries++;assert.match(sql,/role_permission/);
+   assert.deepEqual(args,[["delivery.execute","delivery.cod.handover"]]);
+   return {rows:[{missing:"0"}]};
+ }};
+ await verifyOverrideGrants(okay,"before");
+ assert.equal(queries,0);
+ await verifyOverrideGrants(okay,"after");
+ assert.equal(queries,1);
+ const missing={query:async()=>({rows:[{missing:"1"}]})};
+ await assert.rejects(()=>verifyOverrideGrants(missing,"after"),/T5D_OWNER_PERMISSION/);
+});
+
 test("0030 ledger schema is append-only and adds no alternate payment ledger",()=>{
  const sql=readFileSync(new URL("../db/migrations/0030_t5d_trip_execution.sql",import.meta.url),"utf8");
  const tables=[...sql.matchAll(/CREATE TABLE\s+(\w+)/g)].map(x=>x[1]);
