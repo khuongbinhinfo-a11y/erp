@@ -85,7 +85,7 @@ jobs:
             -H "X-ERP-SHA256: $sha" \
             -H "X-ERP-SIGNER-SHA256: $SIGNER" \
             -H "X-ERP-SOURCE-SHA: $SIGNED_SHA" \
-            -H "X-ERP-VERSION-CODE: 7" \
+            -H "X-ERP-VERSION-CODE: 8" \
             -H "X-ERP-VERSION-NAME: 0.8.0" \
             -H "Content-Type: application/vnd.android.package-archive" \
             -X PUT --data-binary @signed/erp.apk "$UPLOADER/uat/0.8.0/upload"
