@@ -1271,9 +1271,11 @@ class ErpIdentityClient {
     _request('GET','/v1/inventory/guard-policy?'+Uri(queryParameters:{
       'branchId':branchId,'warehouseId':warehouseId}).query,token:token);
   Future<Map<String,dynamic>> inventoryStockScopes(String token,{
-    required String branchId,required String warehouseId,required String productId})=>
+    required String branchId,required String warehouseId,required String productId,
+    bool manage=false})=>
     _request('GET','/v1/inventory/stock-scopes?'+Uri(queryParameters:{
-      'branchId':branchId,'warehouseId':warehouseId,'productId':productId}).query,
+      'branchId':branchId,'warehouseId':warehouseId,'productId':productId,
+      if(manage)'manage':'true'}).query,
       token:token);
   Future<List<Map<String,dynamic>>> inventoryDirectIssueTotals(String token,{
     required String branchId,required String warehouseId,required String orderId})async{
