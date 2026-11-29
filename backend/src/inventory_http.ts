@@ -284,11 +284,17 @@ export async function handleInventoryHttp(req:IncomingMessage,res:ServerResponse
    const q=scope({branchId:url.searchParams.get("branchId"),
     warehouseId:url.searchParams.get("warehouseId")});
    const productId=uuid(url.searchParams.get("productId"));
+   const manage=url.searchParams.get("manage")==="true";
+   if(url.searchParams.has("manage")&&!["true","false"].includes(url.searchParams.get("manage")??""))
+     throw new InventoryFault(400,"INVALID_MANAGE_FLAG");
    const db=await pool.connect();
    try{
     if(!await hasPermission(db,{installationId:tenant,actorId,
       permission:"inventory.read",...q}))throw new InventoryFault(403,"INVENTORY_READ_DENIED");
-    send(res,200,{...await stockScopes(db,tenant,q,productId),requestId:id},id,cors);
+    if(manage&&!await hasPermission(db,{installationId:tenant,actorId,
+      permission:"inventory.policy.manage",...q}))
+      throw new InventoryFault(403,"INVENTORY_POLICY_DENIED");
+    send(res,200,{...await stockScopes(db,tenant,q,productId,manage),requestId:id},id,cors);
    }finally{db.release();}
    return;
   }
