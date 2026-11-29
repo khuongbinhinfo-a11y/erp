@@ -12,6 +12,8 @@ const SHA6="c0865670dd95065358aa0028ffc5e08af1609d4740f5ea4b74b9b879b0c8140c";
 const SHA7="f16b8dded86468a68bbfcca74e26895a980ee59eca1d79038ce6626f583bc878";
 const SHA8="e2d4d8e6a4a844b22d9bbfc9f4d5feca874f18de3188182c4a62ca46cabc1d3e";
 const SHA9="282af6cd980ee185fe58b291e431559e3ab7ca13e1e6fd215560138a71d9a317";
+const SHA10="3d2534aeaeaa7039301d4765fc9f7200046522d2ce5e7ffe8b9b6c13578bfc25";
+const SOURCE10="849004502a026243c5570373b91c9f9881abba87";
 const manifest={schema:1,versionCode:2,versionName:"0.2.0",
   packageName:"vn.erpdistribution.erp_distribution",sha256:SHA2,signerSha256:SIGNER,
   size:63769586,objectKey:"releases/2/erp-2.apk",sourceSha:"9963be10fd6d648474b826bcb5e917adbde03b5c",
@@ -37,6 +39,9 @@ const manifest8={...manifest7,versionCode:8,versionName:"0.8.0",
 const manifest9={...manifest8,versionCode:9,versionName:"0.9.0",sha256:SHA9,
   size:66343582,objectKey:"releases/9/erp-9.apk",sourceSha:"ac65f22832d72579bdbe95c851091264c8cc2af2",
   notes:"ERP Android 0.9.0: menu phân nhóm riêng Android"};
+const manifest10={...manifest9,versionCode:10,versionName:"0.10.0",sha256:SHA10,
+  size:66507422,objectKey:"releases/10/erp-10.apk",sourceSha:SOURCE10,
+  notes:"ERP Android v10: đồng bộ cập nhật từ mã nguồn ERP mới"};
 const meta=(size,sha)=>({size,customMetadata:{sha256:sha,signersha256:SIGNER}});
 const store={
   "releases/1/erp-1.apk":meta(63425634,SHA1),
@@ -54,6 +59,8 @@ const store={
     signersha256:SIGNER,sourcesha:"c32b65d89c75c009a0c65284277ebdebe394190e"}},
   "releases/9/erp-9.apk":{size:66343582,customMetadata:{sha256:SHA9,
     signersha256:SIGNER,sourcesha:"ac65f22832d72579bdbe95c851091264c8cc2af2"}},
+  "releases/10/erp-10.apk":{size:66507422,customMetadata:{sha256:SHA10,
+    signersha256:SIGNER,sourcesha:SOURCE10}},
   "releases/latest.json":{size:JSON.stringify(manifest).length}
 };
 let calls=[];
@@ -163,7 +170,7 @@ test("v4 latest relay verifies published manifest only when pointer is approved 
   assert.equal((await worker.fetch(new Request(BASE+"/releases/latest.json"),mismatched)).status,409);
 });
 test("arbitrary R2 files, writes and queries are denied",async()=>{
-  for(const path of ["/releases/10/erp-10.apk","/releases/2/manifest.json","/private","/releases/latest.json?a=1"]){
+  for(const path of ["/releases/11/erp-11.apk","/releases/2/manifest.json","/private","/releases/latest.json?a=1"]){
     assert.equal((await worker.fetch(new Request(BASE+path),env)).status,404);
   }
   for(const method of ["POST","PUT","DELETE"])assert.equal(
@@ -359,4 +366,49 @@ test("v9 latest validates exact signer/hash/commit/size, denies tampering",async
       {...store[key],customMetadata:{...store[key].customMetadata,sourcesha:"e".repeat(40)}}:
       key==="releases/latest.json"?{size:JSON.stringify(manifest9).length}:store[key]||null}};
   assert.equal((await worker.fetch(new Request(BASE+"/releases/latest.json"),mismatched)).status,409);
+});
+
+
+test("v10 signed immutable APK supports friendly GET, HEAD, Range before OTA activation",async()=>{
+  for(const path of ["/ERP-Android-0.10.0.apk","/releases/10/erp-10.apk"]){
+    const response=await worker.fetch(new Request(BASE+path),env);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get("x-erp-sha256"),SHA10);
+    assert.equal(response.headers.get("x-erp-signer-sha256"),SIGNER);
+    assert.equal(response.headers.get("content-length"),"66507422");
+    assert.equal(await response.text(),"apk-stream");
+  }
+  const part=await worker.fetch(new Request(BASE+"/releases/10/erp-10.apk",
+    {headers:{range:"bytes=66507402-"}}),env);
+  assert.equal(part.status,206);
+  assert.equal(part.headers.get("content-range"),"bytes 66507402-66507421/66507422");
+  const head=await worker.fetch(new Request(BASE+"/releases/10/erp-10.apk",{method:"HEAD"}),env);
+  assert.equal(head.status,200);assert.equal(head.body,null);
+  assert.equal((await worker.fetch(new Request(BASE+"/releases/10/erp-10.apk",
+    {headers:{range:"bytes=66507422-"}}),env)).status,416);
+  assert.equal((await worker.fetch(new Request(BASE+"/ERP-Android-0.9.0.apk"),env)).status,200);
+});
+test("v10 manifest is pinned to actual immutable source, signer, size and hash",async()=>{
+  const bkt={ERP_ANDROID_RELEASES:{
+    head:async key=>key==="releases/latest.json"?{size:JSON.stringify(manifest10).length}:store[key]||null,
+    get:async key=>key==="releases/latest.json"?{text:async()=>JSON.stringify(manifest10)}:
+      store[key]?{...store[key],body:new Response("apk-stream").body}:null
+  }};
+  const valid=await worker.fetch(new Request(BASE+"/releases/latest.json"),bkt);
+  assert.equal(valid.status,200);assert.deepEqual(await valid.json(),manifest10);
+  for(const change of [
+    {sha256:SHA9},{sourceSha:"f".repeat(40)},{size:66507421},
+    {signerSha256:"e".repeat(64)},{versionCode:9},
+    {versionName:"0.9.0"},{objectKey:"releases/9/erp-9.apk"}
+  ]){
+    const fake={ERP_ANDROID_RELEASES:{...bkt.ERP_ANDROID_RELEASES,
+      get:async key=>key==="releases/latest.json"?
+        {text:async()=>JSON.stringify({...manifest10,...change})}:null}};
+    assert.equal((await worker.fetch(new Request(BASE+"/releases/latest.json"),fake)).status,409);
+  }
+  const wrong={ERP_ANDROID_RELEASES:{...bkt.ERP_ANDROID_RELEASES,
+    head:async key=>key==="releases/10/erp-10.apk"?
+      {...store[key],customMetadata:{...store[key].customMetadata,sourcesha:"f".repeat(40)}}:
+      key==="releases/latest.json"?{size:JSON.stringify(manifest10).length}:store[key]||null}};
+  assert.equal((await worker.fetch(new Request(BASE+"/releases/latest.json"),wrong)).status,409);
 });
