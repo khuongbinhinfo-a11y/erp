@@ -90,7 +90,34 @@ test("0031 Master Data: unit, vehicle, location and lot corrections preserve imm
    WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND unit_code='thung'`,
    [t,b,p]),/Canonical unit identity\/factor immutable/);
 
-
+  // Race regression: concurrent SQL SKU creation and API unit retirement
+  // must serialize on the same unit row. Both may not commit incompatible facts.
+  assert.equal((await mutate("/v1/catalog/r1/units",{
+   branchId:b,productId:p,unitCode:"hop",toBase:"6"})).status,201);
+  const unitPage=await call("/v1/catalog/r1/units?branchId="+b,"GET",undefined,token);
+  const raceUnit=(unitPage.data.items as any[]).find(
+    x=>x.productId===p&&x.unitCode==="hop");
+  assert.ok(raceUnit?.id);
+  const raceResult=await Promise.allSettled([
+   db.query(`INSERT INTO catalog_sell_sku
+    (installation_id,branch_id,product_id,sku,unit_code,conversion_to_base)
+    VALUES($1,$2,$3,'MST01-HOP','hop',6)`,[t,b,p]),
+   mutate("/v1/catalog/r1/units/"+raceUnit.id,{
+    branchId:b,active:false,reason:"Ngừng quy đổi trong khi nhập SKU"},0,
+    undefined,"PATCH"),
+  ]);
+  const skuResult=await db.query<{active:boolean;unitActive:boolean}>(`
+   SELECT s.active,u.active AS "unitActive" FROM catalog_sell_sku s
+   JOIN catalog_unit u ON u.installation_id=s.installation_id
+    AND u.branch_id=s.branch_id AND u.product_id=s.product_id
+    AND u.unit_code=s.unit_code
+   WHERE s.installation_id=$1 AND s.branch_id=$2 AND s.product_id=$3
+    AND s.sku='MST01-HOP'`,[t,b,p]);
+  assert.ok(!skuResult.rows.some(x=>x.active&&!x.unitActive),
+   "race cannot leave an active SKU referencing a retired conversion");
+  assert.ok(raceResult[0].status==="rejected"||
+    raceResult[1].status==="fulfilled"&&raceResult[1].value.status===409,
+    "one competing mutation must reject");
   // Vehicle can be renamed/disabled without rewriting trip facts.
   const vehicle=await mutate("/v1/delivery/vehicles",
    {branchId:b,warehouseId:w,code:"XE99",name:"Xe số một",licensePlate:"59A-12345"});
