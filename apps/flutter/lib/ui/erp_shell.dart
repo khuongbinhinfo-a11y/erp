@@ -340,8 +340,7 @@ class _ErpShellState extends State<ErpShell> {
     } else if(selected==4&&!widget.previewOnly&&
         widget.client!=null&&activeSession!=null){
       // Share the canonical trip backend and UI with Công Ty → Giao nhận.
-      final canDispatch=activeSession!.grants.any((g)=>
-        g.permission=='delivery.read');
+      final canDispatch=erpCanDispatchTrips(activeSession!.grants);
       content=SingleChildScrollView(child:canDispatch
         ?DeliveryTripWorkspace(
           key:const ValueKey('erp-delivery-canonical'),
@@ -381,7 +380,7 @@ class _ErpShellState extends State<ErpShell> {
       1=>false, // MCP integration has no independent released UI
       2=>allowed('identity.')||grants.any((g)=>g.permission=='inventory.policy.manage'&&g.warehouseId!=null),
       3=>allowed('orders.create'),
-      4=>erpCanDispatchTrips(grants),
+      4=>erpCanDispatchTrips(grants)||erpCanExecuteAssignedTrips(grants),
       5=>false, // Ordering entry is not a released workflow
       _=>false,
     };
