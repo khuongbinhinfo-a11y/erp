@@ -322,12 +322,13 @@ class _OrgDirectoryWorkspaceState extends State<OrgDirectoryWorkspace>{
      icon:const Icon(Icons.add_business_outlined),label:const Text('Thêm chi nhánh')),
     if(!widget.policyOnly)FilledButton.icon(onPressed:busy||loading||branches.isEmpty?null:createWarehouse,
      icon:const Icon(Icons.warehouse_outlined),label:const Text('Thêm kho')),
-    if(!widget.policyOnly)SizedBox(width:182,child:DropdownButtonFormField<String>(
+    if(!widget.policyOnly)SizedBox(width:205,child:DropdownButtonFormField<String>(
+      isExpanded:true,
       initialValue:statusFilter,
       decoration:const InputDecoration(labelText:'Trạng thái',isDense:true),
       items:const [
         DropdownMenuItem(value:'all',child:Text('Tất cả')),
-        DropdownMenuItem(value:'active',child:Text('Đang hoạt động')),
+        DropdownMenuItem(value:'active',child:Text('Đang dùng',overflow:TextOverflow.ellipsis)),
         DropdownMenuItem(value:'inactive',child:Text('Đã ngừng')),
       ],onChanged:(v){if(v!=null)setState(()=>statusFilter=v);},
     )),
