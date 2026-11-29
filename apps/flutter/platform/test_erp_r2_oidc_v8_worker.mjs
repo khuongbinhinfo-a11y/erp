@@ -1,7 +1,16 @@
 import test from "node:test";
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker from "./erp_r2_oidc_v8_worker.mjs";
+
+test("v8 stage workflow sends exact version 8 and 0.8.0 protected headers",()=>{
+ const source=readFileSync(new URL("../../../.github/workflows/erp-android-t5d-v8-stage.yml",import.meta.url),"utf8");
+ assert.match(source,/X-ERP-VERSION-CODE: 8/);
+ assert.match(source,/X-ERP-VERSION-NAME: 0\\.8\\.0/);
+ assert.doesNotMatch(source,/X-ERP-VERSION-CODE: 7/);
+ assert.match(source,/\\[erp-apk-t5d-v8\\]/);
+});
 
 const BASE="https://erp-android-r2-stage-v8.gustavjung24.workers.dev";
 const READ=BASE+"/uat/0.8.0/readback";
