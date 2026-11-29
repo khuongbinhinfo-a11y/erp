@@ -168,14 +168,14 @@ export async function assignStockScope(db:PoolClient,c:MutationContext,input:Sco
 /** Returns all eligible lot/location choices, never silently truncates
  * source-critical stock selectors after 100 rows. The UI can search/filter
  * the complete result without inventing a stock fact. */
-export async function stockScopes(db:PoolClient,t:string,s:WarehouseScope,p:string){
+export async function stockScopes(db:PoolClient,t:string,s:WarehouseScope,p:string,manage=false){
  await requireT3b(db);
  const locations=await db.query(`SELECT id,code,name,active,revision::integer FROM inventory_storage_location
   WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3
-  ORDER BY code`,[t,s.branchId,s.warehouseId]);
+  ${manage?'':'AND active'} ORDER BY code`,[t,s.branchId,s.warehouseId]);
  const lots=await db.query(`SELECT id,lot_code AS "lotCode",expiry_date AS "expiryDate",revision::integer
   FROM inventory_product_lot WHERE installation_id=$1 AND branch_id=$2
-  AND product_id=$3
+  AND product_id=$3 ${manage?'':'AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE)'}
   ORDER BY expiry_date NULLS LAST,lot_code`,[t,s.branchId,p]);
  const scoped=await db.query(`SELECT location_id AS "locationId",lot_id AS "lotId",
   quantity_base::text AS "quantityBase" FROM inventory_scope_balance
