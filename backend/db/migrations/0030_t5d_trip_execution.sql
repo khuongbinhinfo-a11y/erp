@@ -487,7 +487,7 @@ BEGIN
   OR expected_amount IS DISTINCT FROM NEW.amount
  THEN RAISE EXCEPTION 'Delivery attempt amount differs from confirmed line prices'; END IF;
  RETURN NULL;
-END $;
+END $$;
 CREATE CONSTRAINT TRIGGER t5d_attempt_commit_guard AFTER INSERT ON delivery_trip_attempt
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION erp_t5d_attempt_commit_guard();
 

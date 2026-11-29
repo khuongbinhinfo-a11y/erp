@@ -84,6 +84,9 @@ void main(){
   await tester.tap(find.text('Đối chiếu'));
   await tester.pumpAndSettle();
   expect(reads,2);
+  // Refresh remounts the tile collapsed: reopen before verifying hidden actions.
+  await tester.tap(find.byKey(const ValueKey('exec-stop-$o')));
+  await tester.pumpAndSettle();
   expect(find.text('Xác nhận giao'),findsNothing);
   expect(find.text('Thu COD'),findsNothing);
   expect(find.text('Nhập trả'),findsOneWidget);
