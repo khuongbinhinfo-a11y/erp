@@ -117,10 +117,10 @@ export async function correctLotExpiry(db:PoolClient,c:MutationContext,s:Warehou
  [c.installationId,s.branchId,productId,lotId,expiryDate]);
  const receipt=await db.query<{id:string}>(`INSERT INTO inventory_lot_metadata_correction
  (installation_id,branch_id,lot_id,product_id,before_expiry_date,
-  after_expiry_date,reason,actor_id,request_id)
- VALUES($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9)
+  after_expiry_date,reason,actor_id,request_id,revision)
+ VALUES($1,$2,$3,$4,$5::date,$6::date,$7,$8,$9,$10)
  RETURNING id`,[c.installationId,s.branchId,lotId,productId,
- old.rows[0].expiryDate,expiryDate,reason,c.actorId,c.requestId]);
+ old.rows[0].expiryDate,expiryDate,reason,c.actorId,c.requestId,c.expectedRevision+1]);
  return {status:200,body:{lotId,productId,expiryDate,revision:c.expectedRevision+1,
   correctionId:receipt.rows[0]!.id}};
 }

@@ -388,10 +388,10 @@ function attestPrimaryMainSha(e, sha){
  catch{fail("PRIMARY_MAIN_READBACK_FAILED");}
  checkPrimaryMainSha(branch?.commit?.sha,sha);
 }
-/** 0031 adds one journal, three lifecycle guards and 11 directory columns.
+/** 0031 adds one journal, four lifecycle guards and 11 directory columns.
  * Fresh-restored target must contain no correction rows before migration. */
 export function assertMdSchemaState(row,empty=false){
- if(!row||row.tables!=="1"||row.guards!=="3"||
+ if(!row||row.tables!=="1"||row.guards!=="4"||
     row.columns!=="11"||(empty&&row.new_rows!=="0"))
   fail("MD_SCHEMA_RECONCILIATION_FAILED");
 }
@@ -464,7 +464,8 @@ async function verifyMdSchema(pool,empty=false){
      (table_name='inventory_product_lot' AND column_name='revision'))) AS columns,
   (SELECT count(*)::text FROM inventory_lot_metadata_correction) AS new_rows`,
   [["inventory_lot_metadata_correction_immutable",
-    "catalog_sku_active_unit_guard","catalog_unit_retirement_guard"]]);
+    "catalog_sku_active_unit_guard","catalog_unit_retirement_guard",
+    "inventory_lot_correction_required"]]);
  assertMdSchemaState(result.rows[0],empty);
  await verifyT5dInventoryView(pool);
 }

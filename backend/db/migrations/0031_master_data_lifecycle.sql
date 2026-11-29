@@ -79,3 +79,63 @@ $$;
 CREATE TRIGGER catalog_unit_retirement_guard
  BEFORE UPDATE OF active ON catalog_unit
  FOR EACH ROW EXECUTE FUNCTION erp_unit_retirement_guard();
+
+-- Older T3-B lock-all triggers remain strict for ledger/facts. Replace ONLY
+-- metadata-directory triggers, never alter posted scope/issue immutability.
+-- All PK/FK/lot codes, base quantities and identity attributes stay immutable.
+DROP TRIGGER inventory_storage_location_immutable ON inventory_storage_location;
+DROP TRIGGER inventory_product_lot_immutable ON inventory_product_lot;
+CREATE FUNCTION erp_t3b_directory_metadata_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='DELETE' THEN
+  RAISE EXCEPTION 'Inventory master records cannot be deleted' USING ERRCODE='23514';
+ END IF;
+ IF TG_TABLE_NAME='inventory_storage_location' THEN
+  IF to_jsonb(NEW) - ARRAY['name','active','revision'] IS DISTINCT FROM
+     to_jsonb(OLD) - ARRAY['name','active','revision']
+     OR NEW.revision<>OLD.revision+1 THEN
+   RAISE EXCEPTION 'Storage-location identity is immutable' USING ERRCODE='23514';
+  END IF;
+ ELSIF TG_TABLE_NAME='inventory_product_lot' THEN
+  IF to_jsonb(NEW) - ARRAY['expiry_date','revision'] IS DISTINCT FROM
+     to_jsonb(OLD) - ARRAY['expiry_date','revision']
+     OR NEW.revision<>OLD.revision+1 THEN
+   RAISE EXCEPTION 'Lot identity is immutable' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER inventory_storage_location_immutable
+ BEFORE UPDATE OR DELETE ON inventory_storage_location
+ FOR EACH ROW EXECUTE FUNCTION erp_t3b_directory_metadata_only();
+CREATE TRIGGER inventory_product_lot_immutable
+ BEFORE UPDATE OR DELETE ON inventory_product_lot
+ FOR EACH ROW EXECUTE FUNCTION erp_t3b_directory_metadata_only();
+
+-- Lot HSD can change only with a matching append-only correction receipt,
+-- even when a privileged connection bypasses the HTTP API.
+ALTER TABLE inventory_lot_metadata_correction
+ ADD COLUMN revision bigint NOT NULL CHECK(revision > 0);
+CREATE UNIQUE INDEX inventory_lot_correction_unique_revision
+ ON inventory_lot_metadata_correction(installation_id,branch_id,product_id,lot_id,revision);
+CREATE FUNCTION erp_t3b_lot_correction_required() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM inventory_lot_metadata_correction c
+  WHERE c.installation_id=NEW.installation_id AND c.branch_id=NEW.branch_id
+   AND c.product_id=NEW.product_id AND c.lot_id=NEW.id
+   AND c.revision=NEW.revision
+   AND c.before_expiry_date IS NOT DISTINCT FROM OLD.expiry_date
+   AND c.after_expiry_date IS NOT DISTINCT FROM NEW.expiry_date
+ ) THEN
+  RAISE EXCEPTION 'LOT_EXPIRY_CORRECTION_RECEIPT_REQUIRED' USING ERRCODE='23514';
+ END IF;
+ RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER inventory_lot_correction_required
+ AFTER UPDATE ON inventory_product_lot
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ WHEN (OLD.expiry_date IS DISTINCT FROM NEW.expiry_date)
+ EXECUTE FUNCTION erp_t3b_lot_correction_required();

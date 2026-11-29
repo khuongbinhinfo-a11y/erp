@@ -17,8 +17,8 @@ test("MD 0031 operator pins exactly 30 prerequisites and no future migrations",(
  assert.throws(()=>assertExactOperatorMigrationFiles([...BASE,...RELEASE,"0032_unknown.sql"]),/MISMATCH/);
  assert.ok(BUCKET_S3_NAME.startsWith("user-"));
 });
-test("MD 0031 schema verifies 11 columns, 3 enabled guards and one immutable journal",()=>{
- const valid={tables:"1",guards:"3",columns:"11",new_rows:"0"};
+test("MD 0031 schema verifies 11 columns, 4 enabled guards and one immutable journal",()=>{
+ const valid={tables:"1",guards:"4",columns:"11",new_rows:"0"};
  assert.doesNotThrow(()=>assertMdSchemaState(valid,true));
  for(const k of ["tables","guards","columns"])
   assert.throws(()=>assertMdSchemaState({...valid,[k]:"0"},true),/RECONCILIATION/);
@@ -26,7 +26,7 @@ test("MD 0031 schema verifies 11 columns, 3 enabled guards and one immutable jou
  assert.doesNotThrow(()=>assertMdSchemaState({...valid,new_rows:"5"},false));
  const sql=readFileSync(new URL("../db/migrations/0031_master_data_lifecycle.sql",import.meta.url),"utf8");
  for(const name of ["inventory_lot_metadata_correction_immutable","catalog_sku_active_unit_guard",
-  "catalog_unit_retirement_guard"])
+  "catalog_unit_retirement_guard","inventory_lot_correction_required"])
   assert.ok(sql.includes(name),name);
 });
 test("MD row reconciliation excludes only newly additive directory columns",()=>{
