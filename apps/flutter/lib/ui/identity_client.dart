@@ -46,10 +46,14 @@ class IdentityUser {
 class IdentityScope {
   final String id,code,name;
   final String? branchId;
-  const IdentityScope({required this.id,required this.code,required this.name,this.branchId});
+  final bool active;
+  final int revision;
+  const IdentityScope({required this.id,required this.code,required this.name,
+    this.branchId,this.active=true,this.revision=0});
   factory IdentityScope.fromJson(Map<String,dynamic> m)=>IdentityScope(
     id:m['id'] as String,code:m['code'] as String,name:m['name'] as String,
-    branchId:m['branchId'] as String?);
+    branchId:m['branchId'] as String?,active:m['active']!=false,
+    revision:(m['revision'] as num?)?.toInt()??0);
 }
 class IdentityScopes {
   final List<IdentityScope> branches,warehouses;
@@ -238,6 +242,18 @@ class ErpIdentityClient {
     required String branchId,required String code,required String name,required String key})=>
     _request('POST','/v1/admin/directory/warehouses',token:token,
       body:{'branchId':branchId,'code':code,'name':name},revision:0,idempotencyKey:key);
+  Future<Map<String,dynamic>> updateOrganization(String token,{
+    required String displayName,required int revision,required String key})=>
+    _request('PATCH','/v1/admin/organization',token:token,
+      body:{'displayName':displayName},revision:revision,idempotencyKey:key);
+  Future<Map<String,dynamic>> updateOrgDirectory(String token,{
+    required String kind,required String id,required int revision,
+    required Map<String,dynamic> fields,required String key}){
+    if(kind!='branches'&&kind!='warehouses')
+      throw const ErpApiError(400,'Danh mục tổ chức không hợp lệ.');
+    return _request('PATCH','/v1/admin/directory/$kind/$id',
+      token:token,body:fields,revision:revision,idempotencyKey:key);
+  }
   Future<IdentityScopes> policyScopes(String token)async{
     final branches=<IdentityScope>[],warehouses=<IdentityScope>[];
     for(var offset=0;offset<=100000;offset+=100){
