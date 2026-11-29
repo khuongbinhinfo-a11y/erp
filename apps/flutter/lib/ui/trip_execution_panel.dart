@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'identity_client.dart';
+import 'erp_number_input.dart';
 
 /// Server contract accepts exactly three fractional digits, not Dart native
 /// microseconds. Truncate to millisecond precision before ISO formatting.
@@ -154,8 +155,10 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
         const SizedBox(height:10),
         for(int i=0;i<lines.length;i++)Padding(
          padding:const EdgeInsets.only(bottom:8),
-         child:TextFormField(initialValue:values[i],onChanged:(v)=>values[i]=v,
+         child:TextFormField(initialValue:erpGroupedDecimalText(values[i]),onChanged:(v)=>values[i]=v,
           keyboardType:const TextInputType.numberWithOptions(decimal:true),
+          inputFormatters:const [
+           ErpGroupedNumberFormatter(maxIntegerDigits:18,maxFractionDigits:6)],
           decoration:InputDecoration(isDense:true,
            labelText:'${lines[i]['productName']} · ${lines[i]['baseUnit']}',
            helperText:'Còn trên xe: ${lines[i]['onVehicleBase']}'))),
@@ -190,7 +193,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
           for(int i=0;i<lines.length;i++){
            'dispatchId':lines[i]['dispatchId'],
            'sourceLine':lines[i]['sourceLine'],
-           'deliveredBase':values[i].trim()
+           'deliveredBase':erpNumberCanonical(values[i])
           }],
          if(result=='FAILED'||result=='RESCHEDULED')'reasonCode':reason,
          if(result=='RESCHEDULED')'rescheduledFor':_stamp(next)
@@ -215,7 +218,9 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
         style:Theme.of(sheetContext).textTheme.titleMedium),
        const SizedBox(height:10),
        for(int i=0;i<lines.length;i++)TextFormField(
-        initialValue:values[i],onChanged:(v)=>values[i]=v,keyboardType:const TextInputType.numberWithOptions(decimal:true),
+        initialValue:erpGroupedDecimalText(values[i]),onChanged:(v)=>values[i]=v,keyboardType:const TextInputType.numberWithOptions(decimal:true),
+          inputFormatters:const [
+           ErpGroupedNumberFormatter(maxIntegerDigits:18,maxFractionDigits:6)],
         decoration:InputDecoration(isDense:true,
          labelText:'${lines[i]['productName']} · ${lines[i]['baseUnit']}',
          helperText:'Còn trên xe: ${lines[i]['onVehicleBase']}')),
@@ -226,17 +231,17 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
        FilledButton(onPressed:()=>Navigator.of(sheetContext).pop({
         'orderId':stop['orderId'],'reason':reason.trim(),
         'lines':[for(int i=0;i<lines.length;i++)
-         if(values[i].trim()!='0'&&values[i].trim()!='0.000000')
+         if(erpNumberCanonical(values[i])!='0'&&erpNumberCanonical(values[i])!='0.000000')
           {'dispatchId':lines[i]['dispatchId'],
            'sourceLine':lines[i]['sourceLine'],
-           'quantityBase':values[i].trim()}]
+           'quantityBase':erpNumberCanonical(values[i])}]
        }),child:const Text('Xác nhận đã nhập trả kho'))
       ]))),
    );
    if(payload!=null)await _write('return',payload,stop['revision'] as int);
  }
  Future<void> _collect(Map<String,dynamic> stop)async{
-  var amount=stop['remaining']?.toString()??'0';
+  var amount=erpGroupedDecimalText(stop['remaining']??'0');
   String method='CASH';
   final payload=await showModalBottomSheet<Map<String,dynamic>>(
     context:context,isScrollControlled:true,showDragHandle:true,
@@ -250,6 +255,8 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
        const SizedBox(height:12),
        TextFormField(initialValue:amount,onChanged:(v)=>amount=v,
         keyboardType:TextInputType.number,
+        inputFormatters:const [
+          ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
         decoration:const InputDecoration(labelText:'Tiền thực nhận (0 = ghi nợ)',isDense:true)),
        const SizedBox(height:8),
        DropdownButtonFormField<String>(initialValue:method,
@@ -260,7 +267,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
         ],onChanged:(v)=>refresh(()=>method=v??method)),
        const SizedBox(height:12),
        FilledButton(onPressed:()=>Navigator.of(sheetContext).pop({
-        'orderId':stop['orderId'],'amount':amount.trim(),'method':method}),
+        'orderId':stop['orderId'],'amount':erpNumberCanonical(amount),'method':method}),
         child:const Text('Ghi nhận thực thu')),
       ]))),
     ));

@@ -100,6 +100,68 @@ void main(){
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('T5-D dual-role actor switches dispatcher A and driver B without mixing scopes',
+    (tester)async{
+    const branchA='00000000-0000-4000-8000-000000000001';
+    const branchB='00000000-0000-4000-8000-000000000002';
+    const warehouseA='00000000-0000-4000-8000-000000000011';
+    const warehouseB='00000000-0000-4000-8000-000000000012';
+    var dispatcherReads=0,driverReads=0;
+    final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+      httpClient:MockClient((req)async{
+        if(req.url.path=='/v1/delivery/scopes'){
+          dispatcherReads++;
+          return http.Response('{"branches":[],"warehouses":[]}',200,
+            headers:const {'content-type':'application/json'});
+        }
+        if(req.url.path=='/v1/delivery/execution/scopes'){
+          driverReads++;
+          return http.Response('{"warehouses":[]}',200,
+            headers:const {'content-type':'application/json'});
+        }
+        return http.Response('{}',404);
+      }));
+    addTearDown(client.dispose);
+    final session=IdentitySession(
+      actorId:'00000000-0000-4000-8000-000000000009',
+      installationId:'00000000-0000-4000-8000-000000000010',
+      token:'dual-role-test-token',
+      expiresAt:DateTime.now().add(const Duration(hours:1)),
+      grants:const [
+        IdentityGrant(roleId:'dispatcher',permission:'delivery.read',branchId:branchA),
+        IdentityGrant(roleId:'dispatcher',permission:'orders.read',branchId:branchA),
+        IdentityGrant(roleId:'stockA',permission:'inventory.read',branchId:branchA,
+          warehouseId:warehouseA),
+        IdentityGrant(roleId:'driver',permission:'delivery.execute',branchId:branchB),
+        IdentityGrant(roleId:'stockB',permission:'inventory.read',branchId:branchB,
+          warehouseId:warehouseB),
+      ]);
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(1360,900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(theme:erpTheme(touch:false),
+      home:ErpShell(session:session,client:client,previewOnly:false)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('nav-4')));
+    await tester.pumpAndSettle();
+    expect(find.text('Điều phối giao hàng'),findsWidgets);
+    expect(dispatcherReads,1);
+    expect(driverReads,0);
+    expect(find.byKey(const ValueKey('erp-delivery-driver-mode')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('erp-delivery-driver-mode')));
+    await tester.pumpAndSettle();
+    expect(find.text('Chuyến giao của tôi'),findsOneWidget);
+    expect(find.text('Điều phối giao hàng'),findsNothing);
+    expect(driverReads,1);
+    expect(dispatcherReads,1);
+    await tester.tap(find.byKey(const ValueKey('erp-delivery-dispatcher-mode')));
+    await tester.pumpAndSettle();
+    expect(find.text('Điều phối giao hàng'),findsWidgets);
+    expect(driverReads,1);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('Company groups real pages under tier 1 and tier 2 without fake modules',
     (tester)async{
       tester.view.devicePixelRatio=1;

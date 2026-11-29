@@ -250,4 +250,98 @@ void main(){
   expect(sentTime,matches(RegExp(r'\.[0-9]{3}Z$')));
   expect(tester.takeException(),isNull);
  });
+
+ testWidgets('T5-D delivery quantity, return and COD group typing and post canonical amounts',
+ (tester)async{
+  final recorded=<String,Map<String,dynamic>>{};
+  final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+   localStore:ErpLocalStore(_MemoryDriver()),
+   httpClient:MockClient((req)async{
+    if(req.method=='GET'&&req.url.path=='/v1/delivery/execution/read'){
+     return http.Response(jsonEncode({'execution':{
+      'tripId':t,'tripNo':'TG-001','status':'DEPARTED','revision':3,
+      'driverId':d,'assignedDriver':true,'collections':[],
+      'stops':[{'orderId':o,'revision':5,'sequenceNo':1,
+       'customerName':'Khách A','documentNo':'SO-001',
+       'deliveryAddress':'Đường A','remaining':'200000',
+       'attempts':[],
+       'lines':[{'dispatchId':d,'sourceLine':1,'productName':'Hàng A',
+        'baseUnit':'cai','issuedBase':'2500.000000','deliveredBase':'0.000000',
+        'returnedBase':'0.000000','onVehicleBase':'2500.000000'}]}]
+     }}),200,headers:const {'content-type':'application/json'});
+    }
+    if(req.method=='POST'&&req.url.path.startsWith('/v1/delivery/execution/')){
+     final action=req.url.path.split('/').last;
+     recorded[action]=Map<String,dynamic>.from(jsonDecode(req.body) as Map);
+     return http.Response('{"id":"server-ack"}',201,
+      headers:const {'content-type':'application/json'});
+    }
+    return http.Response('{}',404);
+   }));
+  addTearDown(client.dispose);
+  final session=IdentitySession(actorId:'driver',token:'test-token',
+   installationId:'install-test',expiresAt:DateTime.now().add(const Duration(hours:2)),
+   grants:[
+    IdentityGrant(roleId:'d',permission:'delivery.execute',branchId:b),
+    IdentityGrant(roleId:'m',permission:'delivery.update',branchId:b),
+    IdentityGrant(roleId:'r',permission:'inventory.read',branchId:b,warehouseId:w),
+    IdentityGrant(roleId:'i',permission:'inventory.post',branchId:b,warehouseId:w),
+   ]);
+  tester.view.devicePixelRatio=1;
+  tester.view.physicalSize=const Size(450,980);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(MaterialApp(theme:erpTheme(touch:true),
+   home:Scaffold(body:SingleChildScrollView(child:TripExecutionPanel(
+     client:client,session:session,branchId:b,warehouseId:w,tripId:t)))));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('exec-stop-$o')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Xác nhận giao'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Giao đủ hàng xuất').last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Giao một phần').last);
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextFormField).last,'1000.500000');
+  await tester.pump();
+  expect(find.text('1,000.500000'),findsWidgets);
+  await tester.tap(find.text('Xác nhận kết quả giao'));
+  await tester.pumpAndSettle();
+  final delivered=(recorded['attempt']?['lines'] as List).single as Map;
+  expect(delivered['deliveredBase'],'1000.500000');
+
+  // Read-only reload uses server fixture; the posted input must still be
+  // normalized at every entry surface, not just on the attempt sheet.
+  final stop=find.byKey(const ValueKey('exec-stop-$o'));
+  if(find.text('Nhập trả').evaluate().isEmpty){
+   await tester.tap(stop);
+   await tester.pumpAndSettle();
+  }
+  await tester.tap(find.text('Nhập trả'));
+  await tester.pumpAndSettle();
+  final returnFields=find.byType(TextFormField);
+  await tester.enterText(returnFields.first,'1000.5');
+  await tester.enterText(returnFields.last,'Hàng chưa nhận');
+  await tester.pump();
+  expect(find.text('1,000.5'),findsWidgets);
+  await tester.tap(find.text('Xác nhận đã nhập trả kho'));
+  await tester.pumpAndSettle();
+  final returned=(recorded['return']?['lines'] as List).single as Map;
+  expect(returned['quantityBase'],'1000.5');
+
+  if(find.text('Thu COD').evaluate().isEmpty){
+   await tester.tap(stop);
+   await tester.pumpAndSettle();
+  }
+  await tester.tap(find.text('Thu COD'));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextFormField).last,'1000');
+  await tester.pump();
+  expect(find.text('1,000'),findsWidgets);
+  await tester.tap(find.text('Ghi nhận thực thu'));
+  await tester.pumpAndSettle();
+  expect(recorded['collect']?['amount'],'1000');
+  expect(tester.takeException(),isNull);
+ });
 }
