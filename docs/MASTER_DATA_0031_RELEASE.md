@@ -11,5 +11,5 @@ Baseline: 0030 must already be the latest applied database migration. This is **
 
 ## Chẩn đoán lỗi `--check` (chỉ đọc)
 - `--check` không yêu cầu backend maintenance, không backup, không apply migration.
-- Khi lỗi, operator chỉ in `ERP_MD_ERROR_PHASE` và SQLSTATE đã làm sạch, tuyệt đối không in lỗi driver thô, URL, tokens hoặc dữ liệu khách hàng.
+- Khi lỗi, operator chỉ in `ERP_MD_ERROR_MODE` và `PHASE` và SQLSTATE đã làm sạch, tuyệt đối không in lỗi driver thô, URL, tokens hoặc dữ liệu khách hàng.
 - Tài khoản owner phải phê duyệt riêng khi chuyển sang `--apply`; maintenance, backup mã hóa bền vững, restore rehearsal, reconciliation vẫn bắt buộc.

@@ -44,14 +44,18 @@ const REQUIRED_NEW=["inventory_lot_metadata_correction"];
 const APPROVAL="OWNER_APPROVED_MD_0031_ERP_DB";
 // Fixed diagnostics only. Never emit driver errors, connection strings or PII.
 let operatorPhase="STARTUP";
+let operatorMode="CHECK";
 function markPhase(name){
  operatorPhase=name;
- console.log("ERP_MD_CHECK_PHASE "+name);
+ console.log("ERP_MD_"+operatorMode+"_PHASE "+name);
 }
+const SQLSTATE_CLASSES=new Set(
+ "00 01 02 03 08 09 0A 0B 0F 0L 0P 0Z 20 21 22 23 24 25 26 27 28 2B 2D 2F 34 38 39 3B 3D 3F 40 42 44 53 54 55 57 58 72 F0 HV P0 XX".split(" ")
+);
 export function safeOperatorSqlstate(error){
  const code=error&&typeof error==="object"?error.code:null;
- return typeof code==="string"&&/^(?:[0-9]{2}|XX|HV|F0|P0)[0-9A-Z]{3}$/.test(code)
-  ?code:"UNCLASSIFIED";
+ return typeof code==="string"&&/^[0-9A-Z]{5}$/.test(code)&&
+  SQLSTATE_CLASSES.has(code.slice(0,2))?code:"UNCLASSIFIED";
 }
 const CLEAN_EXCEPT=new Set(["backend/package-lock.json","backend/deploy/package-lock.json"]);
 
@@ -481,6 +485,7 @@ async function verifyMdSchema(pool,empty=false){
  await verifyT5dInventoryView(pool);
 }
 async function main(mode){
+ operatorMode=mode==="--apply"?"APPLY":"CHECK";
  const e=process.env;
  assertExactOperatorMigrationFiles(readdirSync(resolve("db/migrations")));
  const sha=git(["rev-parse","HEAD"]),branch=git(["branch","--show-current"]);
@@ -494,7 +499,7 @@ async function main(mode){
  await attestProcessCodespace(e);
  await checkpoint();
  required(e,["ERP_APPROVED_SHA"]);
- if(mode==="--apply")await maintenance();
+ if(mode==="--apply"){markPhase("VERIFY_MAINTENANCE");await maintenance();}
  markPhase("MINT_DB_CREDENTIAL");
  const credential=mintErpDbCredential();
  const u=credential.url;
@@ -530,6 +535,7 @@ async function main(mode){
   markPhase("READ_ONLY_PREFLIGHT_PASS");
   console.log("ERP_MD_BASE_0030_CHECKSUM_AND_DATA_PREFLIGHT_PASS "+sha.slice(0,12));
   if(mode==="--check"){console.log("ERP_MD_CHECK_ONLY_NO_DATABASE_WRITES");return;}
+  markPhase("VERIFY_BACKUP_PREREQUISITES");
   required(e,["AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","ERP_BACKUP_S3_ENDPOINT",
     "ERP_AGE_RECIPIENT","ERP_AGE_RECOVERY_IDENTITY"]);
   const endpoint=new URL(e.ERP_BACKUP_S3_ENDPOINT);
@@ -563,6 +569,7 @@ async function main(mode){
     if(x.error||x.status!==0)fail("ERP_MD_S3_"+action.toUpperCase()+"_"+classifyAwsFailure(x.stderr));
   };
   // PgDump snapshot alone is not a release gate: read back, decrypt and RESTORE.
+  markPhase("CREATE_DURABLE_BACKUP");
   dumpBaseDatabase(dump,u);
   await checkpoint();
   if(statSync(dump).size<256)fail("ERP_BACKUP_TOO_SMALL");
@@ -580,6 +587,7 @@ async function main(mode){
     fail("DURABLE_BACKUP_DECRYPT_RESTORE_HASH_MISMATCH");
   console.log("ERP_MD_DURABLE_BACKUP_AND_READBACK_PASS key="+base+"pre-0031.dump.age sha256="+durableHash);
   // Separate PG17 Docker service: no restore, truncate or schema mutation on ERP-DB.
+  markPhase("REHEARSE_ISOLATED_RESTORE");
   const name="erp-md-pg-"+randomBytes(6).toString("hex");
   const password=randomBytes(24).toString("hex");
   let started=false;
@@ -631,6 +639,7 @@ async function main(mode){
   console.log("ERP_MD_ISOLATED_RESTORE_AND_0031_REHEARSAL_PASS");
   await checkpoint();
   // No production SQL is issued before all previous gates have passed.
+  markPhase("VERIFY_PRODUCTION_PRECOMMIT");
   await maintenance();
   await checkpoint();
   await validateSchema(pool,"before");
@@ -638,10 +647,12 @@ async function main(mode){
   checkPreserved(initial,await signature(pool,excluded),"PRODUCTION_PRECOMMIT");
    assertDeliveryGrantsPreserved(baselineDeliveryGrants,await deliveryGrantRows(pool));
   await checkpoint();
+  markPhase("APPLY_PRODUCTION_0031");
   const result=await applyMigrations(pool,resolve("db/migrations"));
   if(JSON.stringify(result.applied)!==JSON.stringify(RELEASE)||result.skipped.length!==30)
     fail("PRODUCTION_APPLIED_VERSION_SET_INVALID");
   await checkpoint();
+  markPhase("RECONCILE_PRODUCTION_0031");
   await validateSchema(pool,"after");
   await verifyMdSchema(pool,false);
   await verifyOverrideGrants(pool,"after");
@@ -672,7 +683,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   process.on("SIGINT",onInt);
   process.on("SIGTERM",onTerm);
   main(process.argv[2]).catch(e=>{
-   console.error("ERP_MD_ERROR_PHASE "+operatorPhase+" SQLSTATE "+safeOperatorSqlstate(e));
+   console.error("ERP_MD_ERROR_MODE "+operatorMode+" PHASE "+operatorPhase+" SQLSTATE "+safeOperatorSqlstate(e));
    const reason=e instanceof Error?e.message:"UNKNOWN";
    const safe=/^[A-Z0-9_ :,.-]+$/.test(reason)?reason:"MIGRATION_OR_BACKUP_FAILED_REVIEW_PROTECTED_LOGS";
    console.error("ERP_MD_OPERATOR_STOPPED "+safe);

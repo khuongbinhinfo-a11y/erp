@@ -81,6 +81,9 @@ test("MD 0031 diagnostics expose only safe phase and SQLSTATE",()=>{
  assert.equal(safeOperatorSqlstate({code:"28P01",message:"password=secret"}),"28P01");
  assert.equal(safeOperatorSqlstate({code:"42703",detail:"customer data"}),"42703");
  assert.equal(safeOperatorSqlstate({code:"08006",connectionString:"postgres://secret"}),"08006");
+ assert.equal(safeOperatorSqlstate({code:"0A000",detail:"unsupported statement"}),"0A000");
+ assert.equal(safeOperatorSqlstate({code:"2F003"}),"2F003");
+ assert.equal(safeOperatorSqlstate({code:"9Z999"}),"UNCLASSIFIED");
  assert.equal(safeOperatorSqlstate({code:"PASSWORD=private"}),"UNCLASSIFIED");
  assert.equal(safeOperatorSqlstate(new Error("raw postgres://secret")),"UNCLASSIFIED");
  assert.equal(safeOperatorSqlstate(null),"UNCLASSIFIED");
@@ -89,5 +92,9 @@ test("MD 0031 diagnostics expose only safe phase and SQLSTATE",()=>{
   "VERIFY_BASE_SCHEMA_AND_CHECKSUMS","READ_ONLY_BUSINESS_SIGNATURE",
   "READ_ONLY_DELIVERY_GRANTS","READ_ONLY_PREFLIGHT_PASS"])
   assert.ok(script.includes('markPhase("'+stage+'")'),stage);
- assert.ok(script.includes("ERP_MD_ERROR_PHASE "));
+ assert.ok(script.includes("ERP_MD_ERROR_MODE "));
+ for(const stage of ["VERIFY_BACKUP_PREREQUISITES","CREATE_DURABLE_BACKUP",
+  "REHEARSE_ISOLATED_RESTORE","APPLY_PRODUCTION_0031","RECONCILE_PRODUCTION_0031"])
+  assert.ok(script.includes('markPhase("'+stage+'")'),stage);
+ assert.ok(script.includes('operatorMode=mode==="--apply"?"APPLY":"CHECK"'));
 });
