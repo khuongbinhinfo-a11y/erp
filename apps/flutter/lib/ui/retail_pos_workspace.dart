@@ -26,6 +26,30 @@ class RetailPosWorkspace extends StatefulWidget {
   @override State<RetailPosWorkspace> createState()=>_RetailPosWorkspaceState();
 }
 
+/// POS payment hint only. The server still owns the final checkout amount,
+/// stock issue and payment receipts; no offline client confirmation is implied.
+({BigInt? changeDue, BigInt? shortage, String? error}) erpPosPaymentPreview(
+    String total, String cashReceived, String bankAmount) {
+  final cashText=erpNumberCanonical(cashReceived);
+  final bankText=erpNumberCanonical(bankAmount);
+  final sale=BigInt.tryParse(total);
+  final cash=BigInt.tryParse(cashText);
+  final bank=BigInt.tryParse(bankText);
+  if(sale==null||cash==null||bank==null||sale<BigInt.zero||
+      cash<BigInt.zero||bank<BigInt.zero||
+      cashText.length>16||bankText.length>16) {
+    return (changeDue:null,shortage:null,error:'Nhập tiền nguyên VND hợp lệ.');
+  }
+  if(bank>sale) {
+    return (changeDue:null,shortage:null,
+      error:'Tiền chuyển khoản không được vượt tổng thanh toán.');
+  }
+  final requiredCash=sale-bank;
+  final shortage=cash<requiredCash?requiredCash-cash:BigInt.zero;
+  return (changeDue:shortage==BigInt.zero?cash-requiredCash:BigInt.zero,
+    shortage:shortage,error:null);
+}
+
 class _RetailLine {
   final Map<String,dynamic> sku;
   String quantity;
@@ -310,32 +334,52 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     if(!_canSettle||total==null||_branch==null||_warehouse==null||_shift==null)return;
     final cash=TextEditingController(text:erpNumberText(total));
     final bank=TextEditingController(text:'0');
-    final payment=await showDialog<Map<String,String>>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Thanh toán tại quầy'),
-      content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Khách cần thanh toán: '+erpVndText(total),
-          style:const TextStyle(fontWeight:FontWeight.bold)),
-        const SizedBox(height:12),
-        TextField(key:const ValueKey('pos-cash-received'),controller:cash,
-          keyboardType:TextInputType.number,
-          inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
-          decoration:const InputDecoration(labelText:'Tiền mặt khách đưa')),
-        const SizedBox(height:8),
-        TextField(key:const ValueKey('pos-bank-amount'),controller:bank,
-          keyboardType:TextInputType.number,
-          inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
-          decoration:const InputDecoration(labelText:'Tiền chuyển khoản')),
-        const SizedBox(height:8),
-        const Text('Chỉ xuất kho, ghi nhận thu tiền sau khi máy chủ xác nhận.'),
-      ]),
-      actions:[
-        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Quay lại')),
-        FilledButton(key:const ValueKey('pos-confirm-payment'),
-          onPressed:()=>Navigator.pop(ctx,{
-            'cashReceived':erpNumberCanonical(cash.text),
-            'bankAmount':erpNumberCanonical(bank.text),
-          }),child:const Text('Xác nhận thanh toán')),
-      ]));
+    final route=DialogRoute<Map<String,String>>(context:context,
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
+        final preview=erpPosPaymentPreview(total,cash.text,bank.text);
+        final valid=preview.error==null&&preview.shortage==BigInt.zero;
+        return AlertDialog(
+          title:const Text('Thanh toán tại quầy'),
+          content:SingleChildScrollView(child:Column(
+            mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,
+            children:[
+              Text('Khách cần thanh toán: '+erpVndText(total),
+                style:const TextStyle(fontWeight:FontWeight.bold)),
+              const SizedBox(height:12),
+              TextField(key:const ValueKey('pos-cash-received'),controller:cash,
+                keyboardType:TextInputType.number,
+                inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
+                onChanged:(_)=>refresh((){}),
+                decoration:const InputDecoration(labelText:'Tiền mặt khách đưa')),
+              const SizedBox(height:8),
+              TextField(key:const ValueKey('pos-bank-amount'),controller:bank,
+                keyboardType:TextInputType.number,
+                inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
+                onChanged:(_)=>refresh((){}),
+                decoration:const InputDecoration(labelText:'Tiền chuyển khoản')),
+              const SizedBox(height:8),
+              Text(key:const ValueKey('pos-payment-preview'),
+                preview.error??(preview.shortage!>BigInt.zero
+                  ?'Còn thiếu: '+erpVndText(preview.shortage.toString())
+                  :'Tiền thừa trả khách: '+erpVndText(preview.changeDue.toString())),
+                style:TextStyle(fontWeight:FontWeight.w700,
+                  color:valid?null:Theme.of(ctx).colorScheme.error)),
+              const SizedBox(height:8),
+              const Text('Chỉ xuất kho, ghi nhận thu tiền sau khi máy chủ xác nhận.'),
+            ])),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Quay lại')),
+            FilledButton(key:const ValueKey('pos-confirm-payment'),
+              onPressed:valid?()=>Navigator.pop(ctx,{
+                'cashReceived':erpNumberCanonical(cash.text),
+                'bankAmount':erpNumberCanonical(bank.text),
+              }):null,child:const Text('Xác nhận thanh toán')),
+          ]);
+      }));
+    final payment=await Navigator.of(context,rootNavigator:true).push(route);
+    // A popped dialog remains in the overlay during its reverse animation.
+    // Dispose controllers only after Flutter has detached all text fields.
+    await route.completed;
     cash.dispose();bank.dispose();
     if(payment==null||!mounted||!_canSettle)return;
     try{

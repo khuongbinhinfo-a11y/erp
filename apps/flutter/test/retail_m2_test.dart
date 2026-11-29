@@ -6,7 +6,22 @@ import 'package:http/testing.dart';
 import 'package:erp_distribution/ui/erp_shell.dart';
 import 'package:erp_distribution/ui/erp_tokens.dart';
 import 'package:erp_distribution/ui/sales_workspace.dart';
+import 'package:erp_distribution/ui/retail_pos_workspace.dart';
+import 'package:erp_distribution/local/local_driver.dart';
+import 'package:erp_distribution/local/local_store.dart';
 import 'package:erp_distribution/ui/identity_client.dart';
+
+class _Memory implements AtomicLocalDriver {
+  final data=<String,String>{};
+  @override Future<String?> read(String key)async=>data[key];
+  @override Future<bool> compareAndSwap(String key,String? expected,String? next)async{
+    if(data[key]!=expected)return false;
+    if(next==null)data.remove(key);else data[key]=next;
+    return true;
+  }
+  @override Future<void> write(String key,String value)async{data[key]=value;}
+  @override Future<void> remove(String key)async{data.remove(key);}
+}
 
 const branch='00000000-0000-4000-8000-000000000001';
 const customer='00000000-0000-4000-8000-000000000002';
@@ -28,10 +43,27 @@ void main(){
     expect(erpRetailStepQuantity('abc',1),isNull);
   });
 
+  test('POS change and shortage stay exact for cash and mixed payments',(){
+    final extra=erpPosPaymentPreview('24000','30,000','0');
+    expect(extra.error,isNull);
+    expect(extra.shortage,BigInt.zero);
+    expect(extra.changeDue,BigInt.from(6000));
+    final split=erpPosPaymentPreview('24000','20000','5000');
+    expect(split.error,isNull);
+    expect(split.changeDue,BigInt.from(1000));
+    final short=erpPosPaymentPreview('24000','10000','5000');
+    expect(short.shortage,BigInt.from(9000));
+    expect(short.changeDue,BigInt.zero);
+    expect(erpPosPaymentPreview('24000','10000','25000').error,isNotNull);
+    expect(erpPosPaymentPreview('24000','10.5','0').error,isNotNull);
+    expect(erpPosPaymentPreview('24000','10000000000000000','0').error,isNotNull);
+  });
+
   testWidgets('POS has independent catalog and quote-driven basket, never confirms distribution order as paid',(tester)async{
     final calls=<String>[];
      var guestPrepares=0;
     final session=IdentitySession(actorId:customer,token:'mock-token',
+      installationId:'test-installation',
       expiresAt:DateTime.now().add(const Duration(hours:1)),
       grants:const [
         IdentityGrant(roleId:'create',permission:'orders.create',branchId:branch),
@@ -40,12 +72,16 @@ void main(){
         IdentityGrant(roleId:'stock',permission:'inventory.read',branchId:branch,warehouseId:warehouse),
       ]);
     final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+      localStore:ErpLocalStore(_Memory()),
       httpClient:MockClient((request)async{
         calls.add(request.method+' '+request.url.path);
         http.Response reply(Map<String,dynamic> value,[int code=200])=>
           http.Response(jsonEncode(value),code,
             headers:{'content-type':'application/json; charset=utf-8'});
         switch(request.url.path){
+          case '/v1/pos/shifts/current':
+            return reply({'shift':{'id':'00000000-0000-4000-8000-000000000011',
+              'counterName':'Quầy chính','status':'OPEN'}});
           case '/v1/catalog/branches':
             return reply({'items':[{'id':branch,'name':'Chi nhánh 1','code':'MAIN'}]});
           case '/v1/catalog/customers':
@@ -119,6 +155,24 @@ void main(){
     await tester.tap(find.byKey(const ValueKey('pos-plus-0')));
     await tester.pumpAndSettle();
     expect(find.textContaining('24,000 ₫'),findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('pos-checkout-disabled')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pos-payment-preview')),findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('pos-cash-received')),'10000');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Còn thiếu: 14,000 ₫'),findsOneWidget);
+    expect(tester.widget<FilledButton>(
+      find.byKey(const ValueKey('pos-confirm-payment'))).onPressed,isNull);
+    await tester.enterText(find.byKey(const ValueKey('pos-cash-received')),'30000');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tiền thừa trả khách: 6,000 ₫'),findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('pos-bank-amount')),'5000');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tiền thừa trả khách: 11,000 ₫'),findsOneWidget);
+    expect(tester.widget<FilledButton>(
+      find.byKey(const ValueKey('pos-confirm-payment'))).onPressed,isNotNull);
+    await tester.tap(find.text('Quay lại'));
+    await tester.pumpAndSettle();
     expect(calls.where((x)=>x=='POST /v1/sales/quote'),isNotEmpty);
     expect(calls.where((x)=>x.contains('/v1/sales/orders')||
       x.contains('/payment')||x.contains('/issue')||x.contains('/settle')),isEmpty);
