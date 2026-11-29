@@ -165,7 +165,7 @@ test("P0 auth HTTP: bootstrap once, login throttle, RBAC user grants, revoke, au
         x.warehouseId===newWarehouseId));
       const expanded=await call("/v1/admin/scopes","GET",undefined,token);
       assert.equal(expanded.status,200);
-      assert.ok((expanded.body.branches as any[]).some(x=>x.id===branchId&&x.name==="Chi nhánh số 2"));
+      assert.ok((expanded.body.branches as any[]).some(x=>x.id===branchId&&x.name==="Chi nhánh đã đổi tên"));
       assert.ok((expanded.body.warehouses as any[]).some(x=>x.id===newWarehouseId&&x.branchId===branchId));
       const policyPath="/v1/inventory/guard-policy?branchId="+branchId+
         "&warehouseId="+newWarehouseId;

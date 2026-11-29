@@ -103,7 +103,7 @@ test("0031 Master Data: unit, vehicle, location and lot corrections preserve imm
   assert.equal(locChanged.status,200,JSON.stringify(locChanged.data));
   assert.equal(locChanged.data.resource.revision,1);
   const scopes=await call("/v1/inventory/stock-scopes?branchId="+b+
-   "&warehouseId="+w+"&productId="+p,"GET",undefined,token);
+   "&warehouseId="+w+"&productId="+p+"&manage=true","GET",undefined,token);
   assert.equal(scopes.status,200,JSON.stringify(scopes.data));
   assert.equal((scopes.data.locations as any[]).find(x=>x.id===locationId).active,false);
   // Lot HSD correction is an immutable append-only receipt, no inventory post.
