@@ -485,7 +485,7 @@ class _R1CatalogWorkspaceState extends State<R1CatalogWorkspace>{
                 const SizedBox(height:12),
                 TextFormField(
                   key:const ValueKey('r1-sku-disable-reason'),
-                  decoration:const InputDecoration(labelText:widget.kind=='units'?'Lý do ngừng đơn vị quy đổi':'Lý do ngừng SKU',
+                  decoration:InputDecoration(labelText:widget.kind=='units'?'Lý do ngừng đơn vị quy đổi':'Lý do ngừng SKU',
                     hintText:'Ví dụ: Nhập sai mã SKU'),
                   maxLines:2,onChanged:(v)=>refresh(()=>reason=v.trim())),
               ],
@@ -801,7 +801,7 @@ class _R1CatalogWorkspaceState extends State<R1CatalogWorkspace>{
         if(inlineEditId==x['id'])...[
           SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Đang sử dụng'),value:inlineActive,onChanged:busy?null:(v)=>setState(()=>inlineActive=v)),
           if(widget.kind=='barcodes')SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Mã vạch chính'),value:inlinePrimary&&inlineActive,onChanged:busy||!inlineActive?null:(v)=>setState(()=>inlinePrimary=v)),
-          if((widget.kind=='skus'||widget.kind=='units')&&x['active']==true&&!inlineActive)TextFormField(key:ValueKey('product-sku-reason-${x['id']}'),initialValue:inlineReason,decoration:const InputDecoration(labelText:widget.kind=='units'?'Lý do ngừng đơn vị quy đổi':'Lý do ngừng SKU'),onChanged:(v)=>setState(()=>inlineReason=v)),
+          if((widget.kind=='skus'||widget.kind=='units')&&x['active']==true&&!inlineActive)TextFormField(key:ValueKey('product-sku-reason-${x['id']}'),initialValue:inlineReason,decoration:InputDecoration(labelText:widget.kind=='units'?'Lý do ngừng đơn vị quy đổi':'Lý do ngừng SKU'),onChanged:(v)=>setState(()=>inlineReason=v)),
           Wrap(spacing:8,children:[TextButton(onPressed:busy?null:()=>setState(()=>inlineEditId=null),child:const Text('Hủy')),
             FilledButton(onPressed:busy||((widget.kind=='skus'||widget.kind=='units')&&x['active']==true&&!inlineActive&&inlineReason.trim().length<3)?null:()=>saveInlineLifecycle(x),child:const Text('Lưu thay đổi'))]),
         ],
