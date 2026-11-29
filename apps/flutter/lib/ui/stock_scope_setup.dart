@@ -72,6 +72,15 @@ Future<void> showStockScopeSetup({
   expiry=TextEditingController(),qty=TextEditingController();
  String mode=canManagePolicy?'location':'assign';
  String location='',lot='';
+ final availableLocations=(scopes['locations'] as List? ??const [])
+   .map((x)=>Map<String,dynamic>.from(x as Map)).toList();
+ final knownLots=(scopes['lots'] as List? ??const [])
+   .map((x)=>Map<String,dynamic>.from(x as Map)).toList();
+ String? editLocationId=availableLocations.isEmpty?null:availableLocations.first['id']?.toString();
+ String? editLotId=knownLots.isEmpty?null:knownLots.first['id']?.toString();
+ bool editLocationActive=availableLocations.isEmpty?true:availableLocations.first['active']!=false;
+ final correctionReason=TextEditingController();
+
  final current=scopes['policy'];
  var requireLocation=current is Map&&current['requireLocation']==true,
   requireLot=current is Map&&current['requireLot']==true;
@@ -87,6 +96,10 @@ Future<void> showStockScopeSetup({
        isExpanded:true,items:[
         if(canManagePolicy)...[
           const DropdownMenuItem(value:'location',child:Text('Thêm vị trí kho')),
+          if(availableLocations.isNotEmpty)
+            const DropdownMenuItem(value:'location-edit',child:Text('Sửa / ngừng vị trí kho')),
+          if(knownLots.isNotEmpty)
+            const DropdownMenuItem(value:'lot-correct',child:Text('Điều chỉnh hạn sử dụng lô')),
           const DropdownMenuItem(value:'lot',child:Text('Thêm lô sản phẩm')),
           const DropdownMenuItem(value:'tracking',child:Text('Chính sách yêu cầu lô/vị trí')),
         ],
@@ -96,6 +109,53 @@ Future<void> showStockScopeSetup({
       if(mode=='location')...[
         TextField(controller:code,decoration:const InputDecoration(labelText:'Mã vị trí')),
         TextField(controller:name,decoration:const InputDecoration(labelText:'Tên vị trí')),
+      ],
+      if(mode=='location-edit')...[
+        DropdownButtonFormField<String>(
+          isExpanded:true,initialValue:editLocationId,
+          decoration:const InputDecoration(labelText:'Vị trí cần sửa'),
+          items:availableLocations.map((x)=>DropdownMenuItem<String>(
+            value:x['id'].toString(),
+            child:Text("${x['code']} · ${x['name']}",
+              overflow:TextOverflow.ellipsis))).toList(),
+          onChanged:(v){if(v==null)return;
+            final selected=availableLocations.firstWhere((x)=>x['id']==v);
+            refresh((){
+              editLocationId=v;
+              name.text=(selected['name']??'').toString();
+              editLocationActive=selected['active']!=false;
+            });
+          }),
+        TextField(controller:name,
+          decoration:const InputDecoration(labelText:'Tên vị trí')),
+        SwitchListTile(contentPadding:EdgeInsets.zero,
+          title:const Text('Đang hoạt động'),value:editLocationActive,
+          onChanged:(v)=>refresh(()=>editLocationActive=v)),
+        const Text('Không thể ngừng vị trí còn hàng tồn đã phân loại.',
+          style:TextStyle(fontSize:12)),
+      ],
+      if(mode=='lot-correct')...[
+        DropdownButtonFormField<String>(
+          isExpanded:true,initialValue:editLotId,
+          decoration:const InputDecoration(labelText:'Lô cần điều chỉnh HSD'),
+          items:knownLots.map((x)=>DropdownMenuItem<String>(
+            value:x['id'].toString(),
+            child:Text("${x['lotCode']} · ${x['expiryDate']??'Không có HSD'}",
+              overflow:TextOverflow.ellipsis))).toList(),
+          onChanged:(v){if(v==null)return;
+            final selected=knownLots.firstWhere((x)=>x['id']==v);
+            refresh((){
+              editLotId=v;
+              expiry.text=(selected['expiryDate']??'').toString();
+            });
+          }),
+        TextField(controller:expiry,
+          decoration:const InputDecoration(labelText:'Hạn sử dụng mới (YYYY-MM-DD)',
+            helperText:'Để trống nếu lô không có hạn sử dụng')),
+        TextField(controller:correctionReason,maxLength:500,
+          decoration:const InputDecoration(labelText:'Lý do điều chỉnh (bắt buộc)')),
+        const Text('Số lượng, mã lô và các chứng từ đã ghi không thay đổi.',
+          style:TextStyle(fontSize:12)),
       ],
       if(mode=='lot')...[
         TextField(controller:code,decoration:const InputDecoration(labelText:'Mã lô')),
@@ -114,11 +174,14 @@ Future<void> showStockScopeSetup({
         const Text('Chỉ phân loại tồn đang có. Không làm tăng số lượng tồn kho.'),
         StockScopePicker(kind:'location',
           selectedId:location,
-          items:scopes['locations'] as List? ??const [],
+          items:availableLocations.where((x)=>x['active']!=false).toList(),
           onChanged:(v)=>refresh(()=>location=v)),
         StockScopePicker(kind:'lot',
           selectedId:lot,
-          items:scopes['lots'] as List? ??const [],
+          items:knownLots.where((x){
+            final date=DateTime.tryParse((x['expiryDate']??'').toString());
+            return date==null||!date.isBefore(DateTime(DateTime.now().year,DateTime.now().month,DateTime.now().day));
+          }).toList(),
           onChanged:(v)=>refresh(()=>lot=v)),
         TextField(controller:qty,
           inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:12,maxFractionDigits:6)],
@@ -142,6 +205,24 @@ Future<void> showStockScopeSetup({
             action='locations';
             body={'branchId':branchId,'warehouseId':warehouseId,
              'code':code.text.trim(),'name':name.text.trim()};
+          case 'location-edit':
+            if(editLocationId==null||name.text.trim().isEmpty){
+              refresh(()=>error='Chọn vị trí và nhập tên.');return;
+            }
+            final old=availableLocations.firstWhere((x)=>x['id']==editLocationId);
+            action='locations/$editLocationId/update';
+            body={'branchId':branchId,'warehouseId':warehouseId,
+              'name':name.text.trim(),'active':editLocationActive};
+            revision=(old['revision'] as num?)?.toInt()??0;
+          case 'lot-correct':
+            if(editLotId==null||correctionReason.text.trim().length<3){
+              refresh(()=>error='Chọn lô và nhập lý do ít nhất 3 ký tự.');return;
+            }
+            final old=knownLots.firstWhere((x)=>x['id']==editLotId);
+            action='lots/$editLotId/correct';
+            body={...common,'expiryDate':expiry.text.trim().isEmpty?null:expiry.text.trim(),
+              'reason':correctionReason.text.trim()};
+            revision=(old['revision'] as num?)?.toInt()??0;
           case 'lot':
             if(code.text.trim().isEmpty){
               refresh(()=>error='Cần mã lô.');return;
@@ -175,7 +256,7 @@ Future<void> showStockScopeSetup({
   selected=await Navigator.of(context,rootNavigator:true).push(route);
   await route.completed;
  }finally{
-  code.dispose();name.dispose();expiry.dispose();qty.dispose();
+  code.dispose();name.dispose();expiry.dispose();qty.dispose();correctionReason.dispose();
  }
  if(selected==null||!context.mounted)return;
  await onSubmit(selected.action,selected.body,selected.revision);
