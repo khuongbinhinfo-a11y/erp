@@ -34,7 +34,7 @@ export async function checkScope(db:PoolClient,t:string,s:WarehouseScope,p:strin
    [t,s.branchId,s.warehouseId,p]),
   locationId?db.query("SELECT 1 FROM inventory_storage_location WHERE installation_id=$1 AND branch_id=$2 AND warehouse_id=$3 AND id=$4 AND active",
    [t,s.branchId,s.warehouseId,locationId]):Promise.resolve(null),
-  lotId?db.query("SELECT 1 FROM inventory_product_lot WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND id=$4 AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE)",
+  lotId?db.query("SELECT 1 FROM inventory_product_lot WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3 AND id=$4 AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE) FOR SHARE",
    [t,s.branchId,p,lotId]):Promise.resolve(null),
  ]);
  if((policy.rows[0]?.require_location&&!locationId)||

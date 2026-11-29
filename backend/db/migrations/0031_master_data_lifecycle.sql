@@ -162,3 +162,37 @@ $$;
 CREATE TRIGGER catalog_unit_sku_immutability
  BEFORE UPDATE OR DELETE ON catalog_unit
  FOR EACH ROW EXECUTE FUNCTION erp_r1_canonical_unit_lifecycle_guard();
+
+-- Serialize all T3-B stock scope writes against a metadata correction on the
+-- same canonical lot, including writes originating in ANOTHER warehouse.
+-- Row lock is rechecked after a concurrent expiry update under READ COMMITTED.
+-- Do not weaken existing location, tracking or warehouse invariants.
+CREATE OR REPLACE FUNCTION erp_t3b_validate_scope(
+ p_t uuid,p_b uuid,p_w uuid,p_product uuid,p_location uuid,p_lot uuid
+) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE req_location boolean;req_lot boolean;
+BEGIN
+ SELECT require_location,require_lot INTO req_location,req_lot
+ FROM inventory_product_tracking WHERE installation_id=p_t AND branch_id=p_b
+   AND warehouse_id=p_w AND product_id=p_product;
+ IF coalesce(req_location,false) AND p_location IS NULL THEN
+  RAISE EXCEPTION 'Required stock location missing'; END IF;
+ IF coalesce(req_lot,false) AND p_lot IS NULL THEN
+  RAISE EXCEPTION 'Required stock lot missing'; END IF;
+ IF p_location IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM inventory_storage_location
+  WHERE installation_id=p_t AND branch_id=p_b AND warehouse_id=p_w
+   AND id=p_location AND active) THEN
+  RAISE EXCEPTION 'Stock location unavailable'; END IF;
+ IF p_lot IS NOT NULL THEN
+  -- A mere EXISTS without row lock allowed a late cross-warehouse assignment
+  -- to commit after its lot became expired.
+  PERFORM 1 FROM inventory_product_lot
+  WHERE installation_id=p_t AND branch_id=p_b AND product_id=p_product
+   AND id=p_lot AND (expiry_date IS NULL OR expiry_date>=CURRENT_DATE)
+  FOR SHARE;
+  IF NOT FOUND THEN
+   RAISE EXCEPTION 'Stock lot unavailable or expired';
+  END IF;
+ END IF;
+END; $$;

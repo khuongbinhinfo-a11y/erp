@@ -161,6 +161,42 @@ test("0031 Master Data: unit, vehicle, location and lot corrections preserve imm
    FROM inventory_lot_metadata_correction WHERE installation_id=$1 AND branch_id=$2
    AND lot_id=$3`,[t,b,lot.data.id]);
   assert.equal(record.rows[0]?.n,1);
+  // True two-connection regression: a cross-warehouse scope validation must
+  // wait for an in-flight lot expiry correction, then re-evaluate the expiry.
+  const otherWarehouse=await mutate("/v1/admin/directory/warehouses",
+    {branchId:b,code:"OTHER",name:"Kho phụ"});
+  assert.equal(otherWarehouse.status,201,JSON.stringify(otherWarehouse.data));
+  const w2=otherWarehouse.data.id as string;
+  assert.notEqual(w2,w);
+  const holder=await db.connect();
+  const validator=await db.connect();
+  try{
+   await holder.query("BEGIN");
+   await holder.query(`SELECT 1 FROM inventory_product_lot
+    WHERE installation_id=$1 AND branch_id=$2 AND product_id=$3
+      AND id=$4 FOR UPDATE`,[t,b,p,lot.data.id]);
+   await validator.query("BEGIN");
+   await validator.query("SET LOCAL lock_timeout='350ms'");
+   await assert.rejects(validator.query(`
+    SELECT erp_t3b_validate_scope($1::uuid,$2::uuid,$3::uuid,
+      $4::uuid,NULL::uuid,$5::uuid)`,[t,b,w2,p,lot.data.id]),
+    /lock timeout/,"cross-warehouse assignment cannot bypass lot correction lock");
+   await validator.query("ROLLBACK");
+   await holder.query("ROLLBACK");
+  }finally{
+   await validator.query("ROLLBACK").catch(()=>undefined);
+   await holder.query("ROLLBACK").catch(()=>undefined);
+   validator.release();holder.release();
+  }
+  const expired=await mutate("/v1/inventory/lots/"+lot.data.id+"/correct",
+    {...correctionBody,expiryDate:"2000-01-01",
+     reason:"Đối chiếu lại nhãn hàng đã quá hạn"},1);
+  assert.equal(expired.status,200,JSON.stringify(expired.data));
+  await assert.rejects(db.query(`
+    SELECT erp_t3b_validate_scope($1::uuid,$2::uuid,$3::uuid,
+     $4::uuid,NULL::uuid,$5::uuid)`,[t,b,w2,p,lot.data.id]),
+    /Stock lot unavailable or expired/,
+    "expired lot cannot be newly assigned in any warehouse");
   const noStock=await db.query<{n:number}>(`SELECT count(*)::integer n
    FROM inventory_ledger WHERE installation_id=$1 AND branch_id=$2
    AND warehouse_id=$3`,[t,b,w]);
