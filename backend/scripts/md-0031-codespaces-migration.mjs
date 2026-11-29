@@ -42,6 +42,17 @@ const BASE_TABLES=["inventory_storage_location","inventory_product_lot","invento
  "delivery_cod_handover","delivery_cod_handover_line"];
 const REQUIRED_NEW=["inventory_lot_metadata_correction"];
 const APPROVAL="OWNER_APPROVED_MD_0031_ERP_DB";
+// Fixed diagnostics only. Never emit driver errors, connection strings or PII.
+let operatorPhase="STARTUP";
+function markPhase(name){
+ operatorPhase=name;
+ console.log("ERP_MD_CHECK_PHASE "+name);
+}
+export function safeOperatorSqlstate(error){
+ const code=error&&typeof error==="object"?error.code:null;
+ return typeof code==="string"&&/^(?:[0-9]{2}|XX|HV|F0|P0)[0-9A-Z]{3}$/.test(code)
+  ?code:"UNCLASSIFIED";
+}
 const CLEAN_EXCEPT=new Set(["backend/package-lock.json","backend/deploy/package-lock.json"]);
 
 function fail(code){throw new Error(code);}
@@ -477,15 +488,18 @@ async function main(mode){
  const tracked=git(["status","--porcelain","--untracked-files=all"]);
  const changes=tracked.split("\n").filter(Boolean).map(x=>x.slice(3));
  checkOperator(e,branch,sha,remote,changes,mode==="--apply");
+ markPhase("CODESPACES_IDENTITY");
  verifyCodespaceSession(e);
  attestPrimaryMainSha(e,sha);
  await attestProcessCodespace(e);
  await checkpoint();
  required(e,["ERP_APPROVED_SHA"]);
  if(mode==="--apply")await maintenance();
+ markPhase("MINT_DB_CREDENTIAL");
  const credential=mintErpDbCredential();
  const u=credential.url;
  let pool;
+ markPhase("CREATE_DB_POOL");
  try{
   pool=new Pool({connectionString:u.toString(),max:1,
    connectionTimeoutMillis:20000,statement_timeout:300000,query_timeout:300000});
@@ -496,19 +510,24 @@ async function main(mode){
  }
  let tmp,container;
  try{
+  markPhase("READ_DB_MIGRATION_HISTORY");
   const v=await versions(pool);
-  if(v.length===31){await validateSchema(pool,"after");await verifyMdSchema(pool);
+  if(v.length===31){markPhase("VERIFY_APPLIED_0031");await validateSchema(pool,"after");await verifyMdSchema(pool);
     await verifyOverrideGrants(pool,"after");
     // Existing assignments may now contain live rows; a completed migration
     // is not expected to remain empty on subsequent read-only checks.
     console.log("ERP_MD_ALREADY_MIGRATED_31");return;}
+  markPhase("VERIFY_BASE_SCHEMA_AND_CHECKSUMS");
   await validateSchema(pool,"before");
   // Only migration history changes; reconcile every existing business table.
   const excluded=["schema_migrations"];
   await verifyOverrideGrants(pool,"before");
+  markPhase("READ_ONLY_BUSINESS_SIGNATURE");
   const initial=await signature(pool,excluded);
+  markPhase("READ_ONLY_DELIVERY_GRANTS");
    const baselineDeliveryGrants=await deliveryGrantRows(pool);
    // No new permission grants are permitted in this migration.
+  markPhase("READ_ONLY_PREFLIGHT_PASS");
   console.log("ERP_MD_BASE_0030_CHECKSUM_AND_DATA_PREFLIGHT_PASS "+sha.slice(0,12));
   if(mode==="--check"){console.log("ERP_MD_CHECK_ONLY_NO_DATABASE_WRITES");return;}
   required(e,["AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","ERP_BACKUP_S3_ENDPOINT",
@@ -653,6 +672,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   process.on("SIGINT",onInt);
   process.on("SIGTERM",onTerm);
   main(process.argv[2]).catch(e=>{
+   console.error("ERP_MD_ERROR_PHASE "+operatorPhase+" SQLSTATE "+safeOperatorSqlstate(e));
    const reason=e instanceof Error?e.message:"UNKNOWN";
    const safe=/^[A-Z0-9_ :,.-]+$/.test(reason)?reason:"MIGRATION_OR_BACKUP_FAILED_REVIEW_PROTECTED_LOGS";
    console.error("ERP_MD_OPERATOR_STOPPED "+safe);

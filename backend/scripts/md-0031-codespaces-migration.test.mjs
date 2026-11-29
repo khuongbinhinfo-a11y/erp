@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {BASE,RELEASE,BUCKET_S3_NAME,checkVersions,assertExactOperatorMigrationFiles,
  assertMdSchemaState,preservedRowJsonExpression,checkPrimaryMainSha,checkOperator,
  canonicalRemote,assertT5dInventoryView,assertDeliveryGrantsPreserved,
- assertNotInterrupted,restoreContainerCleanupArgs} from "./md-0031-codespaces-migration.mjs";
+ assertNotInterrupted,restoreContainerCleanupArgs,safeOperatorSqlstate} from "./md-0031-codespaces-migration.mjs";
 
 test("MD 0031 operator pins exactly 30 prerequisites and no future migrations",()=>{
  assert.equal(BASE.length,30);
@@ -75,4 +75,19 @@ test("MD 0031 cannot change existing driver grants and checks immutable stock vi
    "assertMdSchemaState(result.rows[0],empty)","await verifyT5dInventoryView(pool)"])
   assert.ok(script.includes(term),term);
  assert.match(script,/const mode=|mode==="--apply"|mode==="--apply"/);
+});
+
+test("MD 0031 diagnostics expose only safe phase and SQLSTATE",()=>{
+ assert.equal(safeOperatorSqlstate({code:"28P01",message:"password=secret"}),"28P01");
+ assert.equal(safeOperatorSqlstate({code:"42703",detail:"customer data"}),"42703");
+ assert.equal(safeOperatorSqlstate({code:"08006",connectionString:"postgres://secret"}),"08006");
+ assert.equal(safeOperatorSqlstate({code:"PASSWORD=private"}),"UNCLASSIFIED");
+ assert.equal(safeOperatorSqlstate(new Error("raw postgres://secret")),"UNCLASSIFIED");
+ assert.equal(safeOperatorSqlstate(null),"UNCLASSIFIED");
+ const script=readFileSync(new URL("./md-0031-codespaces-migration.mjs",import.meta.url),"utf8");
+ for(const stage of ["MINT_DB_CREDENTIAL","READ_DB_MIGRATION_HISTORY",
+  "VERIFY_BASE_SCHEMA_AND_CHECKSUMS","READ_ONLY_BUSINESS_SIGNATURE",
+  "READ_ONLY_DELIVERY_GRANTS","READ_ONLY_PREFLIGHT_PASS"])
+  assert.ok(script.includes('markPhase("'+stage+'")'),stage);
+ assert.ok(script.includes("ERP_MD_ERROR_PHASE "));
 });
