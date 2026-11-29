@@ -45,7 +45,7 @@ jobs:
           SIGNED_SHA="$(cat signed/commit.txt)"
           [[ "$SIGNED_SHA" =~ ^[a-f0-9]{40}$ ]]
           commit_message="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SIGNED_SHA" --jq '.commit.message')"
-          if [[ "$commit_message" != *'[erp-apk-v8-v7]'* ]]; then
+          if [[ "$commit_message" != *'[erp-apk-v8]'* ]]; then
             echo "ERP_ANDROID_V8_STAGE_SKIPPED_UNRELATED_SIGNED_RELEASE source=$SIGNED_SHA"
             echo 'stage=false' >> "$GITHUB_OUTPUT"
             exit 0
@@ -67,7 +67,7 @@ jobs:
           test -s signed/erp.aab
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           bash apps/flutter/platform/verify_android_signed.sh signed/erp.apk "$tools" vn.erpdistribution.erp_distribution 8 0.8.0 "$SIGNER"
-      - name: Stage immutable APK v7 using protected GitHub OIDC and full R2 readback
+      - name: Stage immutable APK v8 using protected GitHub OIDC and full R2 readback
         id: upload
         if: steps.verify.outputs.stage == 'true'
         run: |
@@ -92,9 +92,9 @@ jobs:
           curl --silent --show-error --fail-with-body --retry 2 \
             -H "Authorization: Bearer $oidc" \
             -H "X-ERP-SOURCE-SHA: $SIGNED_SHA" \
-            "$UPLOADER/uat/0.8.0/readback" -o "$RUNNER_TEMP/erp-v8-v7-readback.apk"
-          test "$(wc -c < "$RUNNER_TEMP/erp-v8-v7-readback.apk" | tr -d ' ')" = "$bytes"
-          test "$(sha256sum "$RUNNER_TEMP/erp-v8-v7-readback.apk" | cut -d' ' -f1)" = "$sha"
+            "$UPLOADER/uat/0.8.0/readback" -o "$RUNNER_TEMP/erp-v8-readback.apk"
+          test "$(wc -c < "$RUNNER_TEMP/erp-v8-readback.apk" | tr -d ' ')" = "$bytes"
+          test "$(sha256sum "$RUNNER_TEMP/erp-v8-readback.apk" | cut -d' ' -f1)" = "$sha"
           echo "ERP_ANDROID_V8_R2_READBACK_PASS key=releases/8/erp-8.apk bytes=$bytes sha256=$sha source=$SIGNED_SHA"
       - name: Record stage evidence; never update latest.json
         if: always() && steps.verify.outputs.stage == 'true'
@@ -113,5 +113,5 @@ jobs:
               printf -- '- R2 staging is NOT verified. Inspect workflow logs.\n'
             fi
             printf -- '- UAT only: latest.json unchanged. Device install and session-preservation UAT required.\n'
-          } > "$RUNNER_TEMP/v8-v7-stage.md"
-          gh issue comment 46 --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/v8-v7-stage.md"
+          } > "$RUNNER_TEMP/v8-stage.md"
+          gh issue comment 46 --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/v8-stage.md"
