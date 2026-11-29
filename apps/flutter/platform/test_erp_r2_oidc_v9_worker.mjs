@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import worker from "./erp_r2_oidc_v8_worker.mjs";
+import worker from "./erp_r2_oidc_v9_worker.mjs";
 
 const BASE="https://erp-android-r2-stage-v9.gustavjung24.workers.dev";
 const READ=BASE+"/uat/0.9.0/readback";

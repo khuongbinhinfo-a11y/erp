@@ -12,7 +12,7 @@ const MAX=300*1024*1024;
 const HEX=/^[a-f0-9]{64}$/;
 const UPLOAD="/uat/0.9.0/upload",READBACK="/uat/0.9.0/readback";
 function fail(status,reason){return new Response(reason,{status,headers:{
-  "cache-control":"no-store","content-type":"text/plain; charset=utf-9",
+  "cache-control":"no-store","content-type":"text/plain; charset=utf-8",
   "x-content-type-options":"nosniff"
 }})}
 function decode(s){
