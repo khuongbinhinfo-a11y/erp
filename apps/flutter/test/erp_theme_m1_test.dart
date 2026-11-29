@@ -52,7 +52,9 @@ void main(){
     final bar=find.byKey(const ValueKey('erp-mobile-navigation'));
     expect(tester.widget<NavigationBar>(bar).destinations.length,5);
     expect(find.byType(Drawer),findsNothing);
-    await tester.tap(find.byKey(const ValueKey('erp-mobile-CompanySection.customers')));
+    await tester.tap(find.byKey(const ValueKey('erp-mobile-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('erp-mobile-more-customers')));
     await tester.pumpAndSettle();
     final search=find.byKey(const ValueKey('company-search'));
     expect(search,findsOneWidget);
@@ -64,7 +66,8 @@ void main(){
     await tester.pumpAndSettle();
     expect(Theme.of(tester.element(search)).brightness,Brightness.dark);
     expect(tester.widget<TextField>(search).controller!.text,'KH-001');
-    expect(tester.widget<NavigationBar>(bar).selectedIndex,3);
+    expect(tester.widget<NavigationBar>(bar).selectedIndex,4,
+      reason:'Khách hàng nằm trong Menu, bộ lọc tìm kiếm vẫn được giữ khi đổi theme');
     final saved=await tester.runAsync(loadErpThemeMode);
     expect(saved,ThemeMode.dark);
     expect(tester.takeException(),isNull);
