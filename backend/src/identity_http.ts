@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { signIn,signOut,resolveSession,AuthDenied,AuthThrottled,validThrottleSecret } from "./auth.ts";
 import { userAccess,listUsers,listScopes,readOrganization,listPolicyScopes,listPermissionCatalog,listAuditEvents,listGrants,createUser,updateUser,addGrant,revokeGrant,IdentityError } from "./identity_admin.ts";
 import { MutationFault } from "./mutation.ts";
-import { createDirectoryBranch,createDirectoryWarehouse,DirectoryFault } from "./org_directory.ts";
+import { createDirectoryBranch,createDirectoryWarehouse,updateDirectoryScope,updateOrganizationName,DirectoryFault } from "./org_directory.ts";
 import { validIdempotencyKey } from "./contracts.ts";
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -138,6 +138,12 @@ export async function handleIdentityHttp(
       finally{db.release();}
       return;
     }
+    if(path==="/v1/admin/organization"&&req.method==="PATCH"){
+      const payload=await readBody(req);
+      const ctx=mutateHeaders(req,id,payload,"org.organization.update",actor.actorId,tenant);
+      const result=await updateOrganizationName(pool,ctx);
+      send(res,result.status,result.body,id,corsOrigin);return;
+    }
     if(path==="/v1/admin/permissions"&&req.method==="GET"){
       const db=await pool.connect();
       try{send(res,200,{permissions:await listPermissionCatalog(db,tenant,actor.actorId),requestId:id},id,corsOrigin);}
@@ -186,6 +192,15 @@ export async function handleIdentityHttp(
       const outcome=isBranch?await createDirectoryBranch(pool,ctx):
         await createDirectoryWarehouse(pool,ctx);
       send(res,outcome.status,outcome.body,id,corsOrigin);return;
+    }
+    const scopeEdit=/^\\/v1\\/admin\\/directory\\/(branches|warehouses)\\/([0-9a-f-]{36})$/i.exec(path);
+    if(scopeEdit&&req.method==="PATCH"){
+      const payload=await readBody(req);
+      const kind=scopeEdit[1] as "branches"|"warehouses";
+      const ctx=mutateHeaders(req,id,payload,
+        kind==="branches"?"org.branch.update":"org.warehouse.update",actor.actorId,tenant);
+      const result=await updateDirectoryScope(pool,ctx,kind,scopeEdit[2]!);
+      send(res,result.status,result.body,id,corsOrigin);return;
     }
     if(path==="/v1/admin/users"&&req.method==="POST"){
       const payload=await readBody(req);
