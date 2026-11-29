@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {BASE,RELEASE,BUCKET_S3_NAME,checkVersions,assertExactOperatorMigrationFiles,
  assertT5dSchemaState,preservedRowJsonExpression,checkPrimaryMainSha,
- checkOperator,canonicalRemote,verifyOverrideGrants,assertT5dInventoryView,assertDeliveryGrantsPreserved} from "./t5d-0030-codespaces-migration.mjs";
+ checkOperator,canonicalRemote,verifyOverrideGrants,assertT5dInventoryView,verifyT5dInventoryView,assertDeliveryGrantsPreserved} from "./t5d-0030-codespaces-migration.mjs";
 
 test("T5-D operator pins exactly 29 migrations before 0030",()=>{
  assert.equal(BASE.length,29);
@@ -45,6 +45,19 @@ test("T5-D stock view is verified during schema, restore and already-applied che
    ) facts GROUP BY facts.product_id`
  };
  assert.doesNotThrow(()=>assertT5dInventoryView(original));
+ // PostgreSQL 17 renders SELECT arms without the optional AS delta that the
+ // handwritten 0025 view had; 0030 intentionally leaves those arm aliases
+ // implicit. This exact shape stopped the encrypted restore rehearsal.
+ const pgCanonical={...original,definition:original.definition.replaceAll(
+   " AS delta FROM"," FROM")};
+ assert.doesNotThrow(()=>assertT5dInventoryView(pgCanonical));
+ assert.throws(()=>assertT5dInventoryView({...pgCanonical,
+   definition:pgCanonical.definition.replace(
+     "SELECT - l.quantity_base FROM sales_trip_dispatch_line",
+     "SELECT l.quantity_base FROM sales_trip_dispatch_line")}),/VIEW_DRIFT/);
+ assert.throws(()=>assertT5dInventoryView({...pgCanonical,
+   definition:pgCanonical.definition.replace(
+     "FROM sales_trip_dispatch_line l","FROM sales_manual_return_line l")}),/VIEW_DRIFT/);
  const cases=[
   {...original,kind:"r"},
   {...original,columns:"installation_id,quantity_base"},
@@ -121,4 +134,23 @@ test("0030 ledger schema is append-only and adds no alternate payment ledger",()
  assert.match(sql,/CREATE TABLE delivery_cod_handover_line/);
  assert.match(sql,/CREATE OR REPLACE VIEW inventory_scope_balance/);
  assert.doesNotMatch(sql,/DROP TABLE|TRUNCATE TABLE|DELETE FROM delivery_trip/i);
+});
+
+
+function isIsolatedPgCiDatabase(){
+ try{
+  const url=new URL(process.env.DATABASE_URL??"");
+  return process.env.ERP_DB_MIGRATION_TARGET==="ci" &&
+   ["postgresql:","postgres:"].includes(url.protocol) &&
+   ["localhost","127.0.0.1"].includes(url.hostname) &&
+   url.pathname==="/erp_ci" && ["5432","55433"].includes(url.port);
+ }catch{return false;}
+}
+test("T5-D inventory_scope_balance is parsed from real PostgreSQL catalog",{
+ skip:!isIsolatedPgCiDatabase()
+},async()=>{
+ const {default:pg}=await import("pg");
+ const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:1});
+ try{await verifyT5dInventoryView(pool);}
+ finally{await pool.end();}
 });

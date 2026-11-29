@@ -407,12 +407,18 @@ export function assertT5dInventoryView(row){
   const [source,mustSubtract]=contract[i];
   if(!new RegExp("\\b"+source+"\\b").test(parts[i]))
    fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
-  const quantityTerm=parts[i].match(/(?:^|[,( \t])(-)?\s*[a-z_]\w*\.quantity_base\s+as\s+delta\b/);
-  if(!quantityTerm||Boolean(quantityTerm[1])!==mustSubtract)
+  // PostgreSQL pg_get_viewdef may omit "AS delta" from UNION arms in
+  // migration 0030 (only the first arm explicitly aliases the expression).
+  // Bind each signed projection to its FROM table + alias, so a flipped
+  // dispatch/return sign cannot pass even when aliases are omitted.
+  const quantityTerm=parts[i].match(/(?:^|,|\bselect\s+)\s*(-?)\s*([a-z_]\w*)\.quantity_base(?:\s+as\s+delta)?\s+from\s+(?:public\.)?([a-z_]\w*)\s+([a-z_]\w*)\b/);
+  if(!quantityTerm||quantityTerm[3]!==source||
+     quantityTerm[2]!==quantityTerm[4]||
+     Boolean(quantityTerm[1])!==mustSubtract)
    fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
  }
 }
-async function verifyT5dInventoryView(pool){
+export async function verifyT5dInventoryView(pool){
  const result=await pool.query(`SELECT c.relkind AS kind,
   (SELECT string_agg(a.attname,',' ORDER BY a.attnum)
    FROM pg_attribute a WHERE a.attrelid=c.oid

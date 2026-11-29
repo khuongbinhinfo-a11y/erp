@@ -137,6 +137,30 @@ jobs:
         env:
           ERP_DB_MIGRATION_TARGET: ci
         run: npm run db:migrate:ci
+      - name: Rehearse T5-D 0030 catalog view contract on real PostgreSQL 17
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          pg17_name="erp-t5d-view-pg17"
+          docker run -d --name "$pg17_name" \
+            -e POSTGRES_USER=erp_ci \
+            -e POSTGRES_PASSWORD=erp_ci_local_only \
+            -e POSTGRES_DB=erp_ci \
+            -p 127.0.0.1:55433:5432 postgres:17
+          trap 'docker rm -f "$pg17_name" >/dev/null 2>&1 || true' EXIT
+          ready=0
+          for attempt in $(seq 1 60); do
+            if docker exec "$pg17_name" pg_isready -U erp_ci -d erp_ci >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+          export ERP_DB_MIGRATION_TARGET=ci
+          export DATABASE_URL=postgresql://erp_ci:erp_ci_local_only@127.0.0.1:55433/erp_ci
+          npm run db:migrate:ci
+          node --experimental-strip-types --test scripts/t5d-0030-codespaces-migration.test.mjs
+
       - name: Test atomic mutation receipts and audit on real ephemeral PostgreSQL
         working-directory: backend
         run: npm run test:integration
