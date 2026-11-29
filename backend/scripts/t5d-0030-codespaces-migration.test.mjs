@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {BASE,RELEASE,BUCKET_S3_NAME,checkVersions,assertExactOperatorMigrationFiles,
  assertT5dSchemaState,preservedRowJsonExpression,checkPrimaryMainSha,
- checkOperator,canonicalRemote,verifyOverrideGrants,assertT5dInventoryView} from "./t5d-0030-codespaces-migration.mjs";
+ checkOperator,canonicalRemote,verifyOverrideGrants,assertT5dInventoryView,assertDeliveryGrantsPreserved} from "./t5d-0030-codespaces-migration.mjs";
 
 test("T5-D operator pins exactly 29 migrations before 0030",()=>{
  assert.equal(BASE.length,29);
@@ -36,11 +36,11 @@ test("T5-D stock view is verified during schema, restore and already-applied che
   columns:"installation_id,branch_id,warehouse_id,product_id,location_id,lot_id,quantity_base",
   quantity_type:"numeric(24,6)",
   definition:`SELECT sum(facts.delta) FROM (
-   SELECT a.quantity_base FROM inventory_scope_assignment a
-   UNION ALL SELECT - l.quantity_base FROM sales_direct_issue_line l
-   UNION ALL SELECT - l.quantity_base FROM sales_trip_dispatch_line l
-   UNION ALL SELECT l.quantity_base FROM sales_manual_return_line l
-   UNION ALL SELECT l.quantity_base FROM delivery_trip_return_line l
+   SELECT a.quantity_base AS delta FROM inventory_scope_assignment a
+   UNION ALL SELECT - l.quantity_base AS delta FROM sales_direct_issue_line l
+   UNION ALL SELECT - l.quantity_base AS delta FROM sales_trip_dispatch_line l
+   UNION ALL SELECT l.quantity_base AS delta FROM sales_manual_return_line l
+   UNION ALL SELECT l.quantity_base AS delta FROM delivery_trip_return_line l
      JOIN delivery_trip_return d ON TRUE JOIN delivery_trip t ON TRUE
    ) facts GROUP BY facts.product_id`
  };
@@ -52,6 +52,11 @@ test("T5-D stock view is verified during schema, restore and already-applied che
   {...original,definition:original.definition.replace("delivery_trip_return_line","sales_manual_return_line")},
   {...original,definition:original.definition.replace("UNION ALL","UNION")},
   {...original,definition:original.definition.replace("- l.quantity_base","l.quantity_base")},
+  {...original,definition:original.definition
+    .replace("SELECT - l.quantity_base AS delta FROM sales_trip_dispatch_line",
+             "SELECT l.quantity_base AS delta FROM sales_trip_dispatch_line")
+    .replace("SELECT l.quantity_base AS delta FROM delivery_trip_return_line",
+             "SELECT - l.quantity_base AS delta FROM delivery_trip_return_line")},
   null
  ];
  for(const invalid of cases)
@@ -77,6 +82,19 @@ test("T5-D only permits authenticated primary main and separate 0030 owner appro
  assert.doesNotThrow(()=>checkOperator(approved,"main",sha,remote,[],true));
  assert.throws(()=>checkPrimaryMainSha("b".repeat(40),sha),/MOVED/);
 });
+test("T5-D preserves existing nonowner driver grants, allowing only new owner rows",()=>{
+ const driver={installation_id:"inst",role_id:"driver",permission_code:"delivery.execute"};
+ const ownerExecute={installation_id:"inst",role_id:"owner",permission_code:"delivery.execute"};
+ const ownerHandover={installation_id:"inst",role_id:"owner",permission_code:"delivery.cod.handover"};
+ const unknown={installation_id:"inst",role_id:"driver",permission_code:"delivery.cod.handover"};
+ const before=[driver,ownerExecute],ownerAdds=[ownerExecute,ownerHandover];
+ assert.doesNotThrow(()=>assertDeliveryGrantsPreserved(before,[...before]));
+ assert.doesNotThrow(()=>assertDeliveryGrantsPreserved(before,[...before,ownerHandover],ownerAdds));
+ assert.throws(()=>assertDeliveryGrantsPreserved(before,[ownerExecute,ownerHandover],ownerAdds),/GRANT_RECONCILIATION/);
+ assert.throws(()=>assertDeliveryGrantsPreserved(before,[...before,ownerHandover,unknown],ownerAdds),/GRANT_RECONCILIATION/);
+ assert.throws(()=>assertDeliveryGrantsPreserved(before,[...before,unknown]),/GRANT_RECONCILIATION/);
+});
+
 test("T5-D post-migration check also verifies owner permissions",async()=>{
  const script=readFileSync(new URL("./t5d-0030-codespaces-migration.mjs",import.meta.url),"utf8");
  assert.match(script,/if\(v\.length===30\)[\s\S]{0,200}verifyOverrideGrants\(pool,"after"\)/);

@@ -288,6 +288,26 @@ async function versions(pool){
    .rows.map(x=>x.version);
 }
 const T5D_PERMISSIONS=["delivery.execute","delivery.cod.handover"];
+// Preserve all pre-0030 driver grants, while allowing only additive owner rows.
+async function deliveryGrantRows(pool){
+ return (await pool.query(`SELECT installation_id::text,role_id::text,permission_code
+ FROM role_permission WHERE permission_code=ANY($1::text[])
+ ORDER BY installation_id,role_id,permission_code`,[T5D_PERMISSIONS])).rows;
+}
+async function ownerDeliveryGrantRows(pool){
+ return (await pool.query(`SELECT r.installation_id::text,r.id::text AS role_id,p.code AS permission_code
+ FROM app_role r CROSS JOIN unnest($1::text[]) p(code)
+ WHERE r.code='PRIMARY_OWNER_MAIN' OR r.code LIKE 'OWNER_BRANCH_%'
+ ORDER BY r.installation_id,r.id,p.code`,[T5D_PERMISSIONS])).rows;
+}
+export function assertDeliveryGrantsPreserved(before,after,ownerAdditions=[]){
+ const canonical=rows=>[...new Set(rows.map(x=>
+  [x.installation_id,x.role_id,x.permission_code].join("|")))].sort();
+ const expected=canonical([...before,...ownerAdditions]);
+ if(JSON.stringify(canonical(after))!==JSON.stringify(expected))
+  fail("T5D_DELIVERY_GRANT_RECONCILIATION_FAILED");
+}
+
 /// Only owner roles receive the extra T5-D grants automatically.
 /// Before migration, permissions may already be explicitly assigned to
 /// non-owner drivers: never assume those existing grants are absent.
@@ -370,14 +390,27 @@ export function assertT5dInventoryView(row){
     row.quantity_type!=="numeric(24,6)"||typeof row.definition!=="string")
    fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
  const definition=row.definition.toLowerCase().replace(/\s+/g," ");
- const sources=["inventory_scope_assignment","sales_direct_issue_line",
-  "sales_trip_dispatch_line","sales_manual_return_line",
-  "delivery_trip_return_line","delivery_trip_return","delivery_trip"];
- if(sources.some(name=>!new RegExp("\\b"+name+"\\b").test(definition))||
-    (definition.match(/\bunion\s+all\b/g)||[]).length!==4||
-    !/\bsum\s*\(/.test(definition)||!/\bgroup\s+by\b/.test(definition)||
-    (definition.match(/-\s*\(?\s*[a-z_]\w*\."?quantity_base"?\b/g)||[]).length!==2)
+ const parts=definition.split(/\bunion\s+all\b/);
+ const contract=[
+  ["inventory_scope_assignment",false],
+  ["sales_direct_issue_line",true],
+  ["sales_trip_dispatch_line",true],
+  ["sales_manual_return_line",false],
+  ["delivery_trip_return_line",false]
+ ];
+ if(parts.length!==contract.length||!/\bsum\s*\(/.test(definition)||
+    !/\bgroup\s+by\b/.test(definition)||
+    !/\bdelivery_trip_return\b/.test(parts[4])||
+    !/\bdelivery_trip\b/.test(parts[4]))
    fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
+ for(let i=0;i<contract.length;i++){
+  const [source,mustSubtract]=contract[i];
+  if(!new RegExp("\\b"+source+"\\b").test(parts[i]))
+   fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
+  const quantityTerm=parts[i].match(/(?:^|[,( \t])(-)?\s*[a-z_]\w*\.quantity_base\s+as\s+delta\b/);
+  if(!quantityTerm||Boolean(quantityTerm[1])!==mustSubtract)
+   fail("T5D_INVENTORY_SCOPE_VIEW_DRIFT");
+ }
 }
 async function verifyT5dInventoryView(pool){
  const result=await pool.query(`SELECT c.relkind AS kind,
@@ -454,6 +487,8 @@ async function main(mode){
   const excluded=["schema_migrations"];
   await verifyOverrideGrants(pool,"before");
   const initial=await signature(pool,excluded);
+   const baselineDeliveryGrants=await deliveryGrantRows(pool);
+   const ownerDeliveryGrants=await ownerDeliveryGrantRows(pool);
   console.log("ERP_T5D_BASE_0029_CHECKSUM_AND_DATA_PREFLIGHT_PASS "+sha.slice(0,12));
   if(mode==="--check"){console.log("ERP_T5D_CHECK_ONLY_NO_DATABASE_WRITES");return;}
   required(e,["AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","ERP_BACKUP_S3_ENDPOINT",
@@ -542,6 +577,7 @@ async function main(mode){
     await validateSchema(testPool,"before");
     await verifyOverrideGrants(testPool,"before");
     checkPreserved(initial,await signature(testPool,excluded),"RESTORE");
+     assertDeliveryGrantsPreserved(baselineDeliveryGrants,await deliveryGrantRows(testPool));
     const rehearsal=await applyMigrations(testPool,resolve("db/migrations"));
     if(JSON.stringify(rehearsal.applied)!==JSON.stringify(RELEASE)||rehearsal.skipped.length!==29)
       fail("REHEARSAL_MIGRATION_SET_INVALID");
@@ -550,6 +586,7 @@ async function main(mode){
     await verifyOverrideGrants(testPool,"after");
     checkPreserved(initial,await signature(testPool,excluded),
      "REHEARSAL");
+     assertDeliveryGrantsPreserved(baselineDeliveryGrants,await deliveryGrantRows(testPool),ownerDeliveryGrants);
    }finally{await testPool.end();}
   }finally{if(started)command("docker",restoreContainerCleanupArgs(name));}
   console.log("ERP_T5D_ISOLATED_RESTORE_AND_0030_REHEARSAL_PASS");
@@ -560,6 +597,7 @@ async function main(mode){
   await validateSchema(pool,"before");
   await verifyOverrideGrants(pool,"before");
   checkPreserved(initial,await signature(pool,excluded),"PRODUCTION_PRECOMMIT");
+   assertDeliveryGrantsPreserved(baselineDeliveryGrants,await deliveryGrantRows(pool));
   await checkpoint();
   const result=await applyMigrations(pool,resolve("db/migrations"));
   if(JSON.stringify(result.applied)!==JSON.stringify(RELEASE)||result.skipped.length!==29)
@@ -570,6 +608,7 @@ async function main(mode){
   await verifyOverrideGrants(pool,"after");
   checkPreserved(initial,await signature(pool,excluded),
    "PRODUCTION");
+   assertDeliveryGrantsPreserved(baselineDeliveryGrants,await deliveryGrantRows(pool),ownerDeliveryGrants);
   console.log("ERP_T5D_0030_MIGRATION_PASS_AND_RECONCILED");
   console.log("ERP_T5D_BACKUP_OBJECT "+base+"pre-0030.dump.age");
   console.log("ERP_T5D_BACKUP_SHA256 "+durableHash);
