@@ -43,3 +43,22 @@ Prisma `erp-backend` project `proj_ud3b1s5yn03vh0zp9cbs2upa`,
 
 CI fresh database/restore exercise is not a production backup.
 Never expose passwords, keys, dump, receipts or PII; no auto rollback/restore.
+
+## Rehearsal gate regression after 29/11/2026 failure
+
+If Codespaces apply stops after `ERP_T5D_DURABLE_BACKUP_AND_READBACK_PASS`
+with `T5D_INVENTORY_SCOPE_VIEW_DRIFT`, the **isolated PostgreSQL 17 restore**
+was checked after 0030; Production ERP-DB must be read back separately and
+must remain at 0029. The original verifier required `AS delta` on every
+`UNION ALL` branch even though migration 0030 leaves it implicit for the
+four later source branches; PostgreSQL's canonical `pg_get_viewdef` may omit
+that redundant alias. New verifier ties sign, alias and FROM source per branch,
+accepts canonical aliasless projections, still rejects flipped dispatch/return
+signs or missing source tables. CI must migrate fresh PostgreSQL **17** and
+query the actual view with this same verifier; synthetic unit-only green is
+not sufficient.
+
+Treat any new operator commit as a **new exact SHA**: source PR CI and Codex,
+merge source repo and byte-equivalent primary repo sync, rerun Codespaces
+read-only preflight. The old approval of 0030 SQL does not waive the new
+operator/rehearsal tests. Never edit migration 0030 SQL or retry the old SHA.
