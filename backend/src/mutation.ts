@@ -129,12 +129,21 @@ export async function executeMutation(
         if(branch.rows[0]?.active!==true)
           throw new MutationFault("BRANCH_INACTIVE",409);
       }
-      if(typeof payload.warehouseId==="string"){
-        const warehouse=await client.query<{active:boolean}>(
-          "SELECT active FROM warehouse WHERE installation_id=$1 AND id=$2 FOR SHARE",
-          [context.installationId,payload.warehouseId]);
-        if(warehouse.rows[0]?.active!==true)
-          throw new MutationFault("WAREHOUSE_INACTIVE",409);
+      // Order create/update stores the warehouse under shipping, whereas
+      // stock/delivery commands carry warehouseId at the top level.
+      const shipping=payload.shipping&&typeof payload.shipping==="object"&&
+        !Array.isArray(payload.shipping)
+        ?payload.shipping as Record<string,unknown>:{};
+      const warehouseIds=[payload.warehouseId,shipping.warehouseId]
+        .filter((id):id is string=>typeof id==="string");
+      for(const warehouseId of new Set(warehouseIds)){
+        const warehouse=await client.query<{active:boolean;branch_id:string}>(
+          "SELECT active,branch_id FROM warehouse WHERE installation_id=$1 AND id=$2 FOR SHARE",
+          [context.installationId,warehouseId]);
+        if(warehouse.rows[0]?.active!==true||
+           (typeof payload.branchId==="string"&&
+            warehouse.rows[0]?.branch_id!==payload.branchId))
+          throw new MutationFault("WAREHOUSE_INACTIVE_OR_WRONG_BRANCH",409);
       }
     }
     const response = await handlers.execute(client, context);
