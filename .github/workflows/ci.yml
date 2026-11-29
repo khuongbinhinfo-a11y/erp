@@ -6,6 +6,11 @@ on:
     branches: [main]
 permissions:
   contents: read
+# Keep only the newest PR-head gates; every source change invalidates older
+# CI evidence. Main-branch checks are never cancelled by PR updates.
+concurrency:
+  group: erp-quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   backend:
     name: backend-types-and-unit
