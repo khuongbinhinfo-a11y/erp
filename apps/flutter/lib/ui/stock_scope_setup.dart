@@ -104,7 +104,20 @@ Future<void> showStockScopeSetup({
           const DropdownMenuItem(value:'tracking',child:Text('Chính sách yêu cầu lô/vị trí')),
         ],
         if(canAssign)const DropdownMenuItem(value:'assign',child:Text('Phân loại tồn có sẵn vào lô/vị trí')),
-       ],onChanged:(v)=>refresh((){if(v!=null){mode=v;error=null;}})),
+       ],onChanged:(v)=>refresh((){
+         if(v!=null){
+          mode=v;error=null;
+          if(mode=='location-edit'&&editLocationId!=null){
+           final row=availableLocations.firstWhere((x)=>x['id']==editLocationId);
+           name.text=(row['name']??'').toString();
+           editLocationActive=row['active']!=false;
+          }
+          if(mode=='lot-correct'&&editLotId!=null){
+           final row=knownLots.firstWhere((x)=>x['id']==editLotId);
+           expiry.text=(row['expiryDate']??'').toString();
+          }
+         }
+       })),
       const SizedBox(height:10),
       if(mode=='location')...[
         TextField(controller:code,decoration:const InputDecoration(labelText:'Mã vị trí')),
