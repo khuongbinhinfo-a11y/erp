@@ -7,7 +7,21 @@ import 'package:erp_distribution/ui/erp_shell.dart';
 import 'package:erp_distribution/ui/erp_tokens.dart';
 import 'package:erp_distribution/ui/sales_workspace.dart';
 import 'package:erp_distribution/ui/retail_pos_workspace.dart';
+import 'package:erp_distribution/local/local_driver.dart';
+import 'package:erp_distribution/local/local_store.dart';
 import 'package:erp_distribution/ui/identity_client.dart';
+
+class _Memory implements AtomicLocalDriver {
+  final data=<String,String>{};
+  @override Future<String?> read(String key)async=>data[key];
+  @override Future<bool> compareAndSwap(String key,String? expected,String? next)async{
+    if(data[key]!=expected)return false;
+    if(next==null)data.remove(key);else data[key]=next;
+    return true;
+  }
+  @override Future<void> write(String key,String value)async{data[key]=value;}
+  @override Future<void> remove(String key)async{data.remove(key);}
+}
 
 const branch='00000000-0000-4000-8000-000000000001';
 const customer='00000000-0000-4000-8000-000000000002';
@@ -49,6 +63,7 @@ void main(){
     final calls=<String>[];
      var guestPrepares=0;
     final session=IdentitySession(actorId:customer,token:'mock-token',
+      installationId:'test-installation',
       expiresAt:DateTime.now().add(const Duration(hours:1)),
       grants:const [
         IdentityGrant(roleId:'create',permission:'orders.create',branchId:branch),
@@ -57,6 +72,7 @@ void main(){
         IdentityGrant(roleId:'stock',permission:'inventory.read',branchId:branch,warehouseId:warehouse),
       ]);
     final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+      localStore:ErpLocalStore(_Memory()),
       httpClient:MockClient((request)async{
         calls.add(request.method+' '+request.url.path);
         http.Response reply(Map<String,dynamic> value,[int code=200])=>
