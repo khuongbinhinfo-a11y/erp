@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'erp_navigation_ui.dart';
 
 /// Every callback is the same guarded action used by the touch controls.
 /// No Enter mapping: scanner submission must never confirm a payment.
@@ -10,7 +11,8 @@ class PosKeyboardActions extends StatelessWidget {
     this.onRefresh, this.onCheckout, required this.child});
 
   void _invoke(BuildContext context, VoidCallback? action) {
-    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (ModalRoute.of(context)?.isCurrent != true ||
+        !ErpWorkspaceActivity.isActive(context)) return;
     action?.call();
   }
   @override Widget build(BuildContext context) => CallbackShortcuts(
