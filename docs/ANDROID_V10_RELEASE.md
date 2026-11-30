@@ -1,5 +1,8 @@
 # ERP Android v10 (0.10.0) — protected release gate
 
+> **CHUẨN MỚI 30/11/2026 — áp dụng trước mọi nội dung dưới đây:** [ANDROID_RELEASE_SOP.md](ANDROID_RELEASE_SOP.md) bắt buộc **Production only, không Preview**. Phần kỹ thuật v10 phía dưới ghi lại gate signing/UAT và không chứng minh đã kích hoạt OTA. **Đã có APK v10/R2 hoặc PRIMARY_OWNER thử được chưa phải hoàn tất:** trước khi báo DONE phải có latest.json Production v10 read-back, backend/Worker đồng bộ, tài khoản nhân viên hợp lệ và quản trị đều được cập nhật/cài đè trực tiếp trong app trên máy Android thật, giữ phiên/dữ liệu. Không đẩy việc tải APK, thử bản lỗi, hay nhắc latest.json sang owner. Khi publisher yêu cầu bằng chứng UAT thật và approval, phải tuân thủ, không giả/bypass; nếu không đủ capability thì báo BLOCKED chính xác, không gọi DONE.
+
+
 ## Exact source and signed build
 - Source: repo phụ `khuongbinhinfo-a11y/erp` main **after** CI 7/7 + Codex CLEAN and authorized merge. The resulting SHA is selected at release time; never hardcode a guessed SHA.
 - Merge commit must contain `[erp-apk-v10]` to let the existing signed workflow auto-build **code 10 / name 0.10.0** from that exact main SHA; manual dispatch remains available.
