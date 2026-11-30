@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "versionCode": 13,
+  "versionName": "0.13.0",
+  "packageName": "vn.erpdistribution.erp_distribution",
+  "sha256": "0f049d1295d86c95dcd40c496f1b447180e839315e6b4b00044d31449acc4e23",
+  "signerSha256": "545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028",
+  "size": 66736822,
+  "objectKey": "releases/13/erp-13.apk",
+  "sourceSha": "58a6ac077cc94c558e03ac6f057748124448445c",
+  "releasedAt": "2026-11-30T15:34:56.306Z",
+  "notes": "ERP Android 0.13.0 — POS nhiều giỏ, quét nhanh, giá và tồn trước khi thêm hàng",
+  "signedRun": 46450389009,
+  "stageRun": 46451909752,
+  "evidence": "https://github.com/khuongbinhinfo-a11y/erp/issues/46#issuecomment-7283232373",
+  "publicationStatus": "IMMUTABLE_STAGED_NOT_GLOBAL_OTA",
+  "deviceUat": "NOT_YET_VERIFIED"
+}

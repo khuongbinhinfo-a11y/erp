@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {validateRelease,releaseTicket,validTicket,releaseConfig,ERP_ANDROID_PACKAGE,selectOwnerAndroidUatRelease} from "./app_release_http.ts";
 import {presignR2,presignReleaseRead} from "./r2_media_signer.ts";
 const signer="a".repeat(64);
@@ -60,7 +62,7 @@ test("Compute deployment has no mandatory Android release secret bindings before
   assert.equal(releaseConfig({}),null);
 });
 
-test("ORDER-UX v12 canary uses actual signed bytes; published updates remain available to non-owner users",()=>{
+test("T6-A v13 canary uses actual signed bytes; published updates remain available to non-owner users",()=>{
   const erpSigner="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
   const active9={schema:1 as const,versionCode:9,versionName:"0.9.0",
     packageName:ERP_ANDROID_PACKAGE,signerSha256:erpSigner,
@@ -71,7 +73,7 @@ test("ORDER-UX v12 canary uses actual signed bytes; published updates remain ava
   assert.ok(validateRelease(active9,erpSigner));
   assert.strictEqual(selectOwnerAndroidUatRelease(active9,false),active9);
   assert.equal(selectOwnerAndroidUatRelease(null,true),null);
-  for(const code of [1,8,12,13]){
+  for(const code of [1,8,13,14]){
     const current={...active9,versionCode:code};
     assert.strictEqual(selectOwnerAndroidUatRelease(current,true),current);
     assert.strictEqual(selectOwnerAndroidUatRelease(current,false),current);
@@ -81,20 +83,23 @@ test("ORDER-UX v12 canary uses actual signed bytes; published updates remain ava
     assert.strictEqual(selectOwnerAndroidUatRelease(wrong,true),wrong);
   }
   const uat=selectOwnerAndroidUatRelease(active9,true)!;
-  assert.equal(uat.versionCode,12);
-  assert.equal(uat.versionName,"0.12.0");
-  assert.equal(uat.objectKey,"releases/12/erp-12.apk");
-  assert.equal(uat.size,66523826);
-  assert.equal(uat.sha256,"240fcc5adfe40d4caac50cfeaf1e78b308847785cc10e246d0f73a7c5f7957c7");
+  assert.equal(uat.versionCode,13);
+  assert.equal(uat.versionName,"0.13.0");
+  assert.equal(uat.objectKey,"releases/13/erp-13.apk");
+  assert.equal(uat.size,66736822);
+  assert.equal(uat.sha256,"0f049d1295d86c95dcd40c496f1b447180e839315e6b4b00044d31449acc4e23");
   assert.equal(uat.signerSha256,erpSigner);
-  assert.equal(uat.sourceSha,"c96bf9a24a4ddb381a0a8cfd348f40df0e995f04");
+  assert.equal(uat.sourceSha,"58a6ac077cc94c558e03ac6f057748124448445c");
   assert.ok(validateRelease(uat,erpSigner));
-  for(const code of [9,10,11]){
+  const artifact=JSON.parse(readFileSync(new URL("../../docs/ANDROID_V13_ARTIFACT.json",import.meta.url),"utf8"));
+  for(const field of ["versionCode","versionName","objectKey","size","sha256","signerSha256","sourceSha","releasedAt"] as const)
+    assert.equal(uat[field],artifact[field],field);
+  for(const code of [9,10,11,12]){
     const previous={...active9,versionCode:code};
     assert.strictEqual(selectOwnerAndroidUatRelease(previous,true),uat);
     assert.strictEqual(selectOwnerAndroidUatRelease(previous,false),previous);
   }
-  // After protected promotion there is NO administrator-only barrier to v12.
+  // After protected promotion there is NO administrator-only barrier to v13.
   assert.strictEqual(selectOwnerAndroidUatRelease(uat,false),uat);
   assert.strictEqual(selectOwnerAndroidUatRelease(uat,true),uat);
   const ticket=releaseTicket("synthetic-ticket","staff-session",uat,400);
@@ -102,4 +107,25 @@ test("ORDER-UX v12 canary uses actual signed bytes; published updates remain ava
   assert.equal(validTicket("synthetic-ticket","other-session",uat,400,ticket,100),false);
   assert.equal(validTicket("synthetic-ticket","staff-session",active9,400,ticket,100),false);
   assert.equal(active9.versionCode,9,"canary never mutates global pointer");
+});
+
+test("v13 Worker regression executes in required backend CI against synthetic storage only",()=>{
+  const file=fileURLToPath(new URL("../../apps/flutter/platform/test_android_v13_download.mjs",import.meta.url));
+  const result=spawnSync(process.execPath,["--test",file],{encoding:"utf8",timeout:15000});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+});
+test("v13 Codespaces operator parses and denies CI, outside Codespaces and non-SHA requests before side effects",()=>{
+  const file=fileURLToPath(new URL("../scripts/android-v13-codespaces-release.sh",import.meta.url));
+  const syntax=spawnSync("bash",["-n",file],{encoding:"utf8",timeout:5000});
+  assert.equal(syntax.status,0,syntax.stderr);
+  for(const env of [
+    {CODESPACES:"false",CODESPACE_NAME:"",GITHUB_ACTIONS:"false"},
+    {CODESPACES:"true",CODESPACE_NAME:"synthetic-test",GITHUB_ACTIONS:"true"},
+  ]){
+    const result=spawnSync("bash",[file,"a".repeat(40)],{encoding:"utf8",timeout:5000,env:{...process.env,...env}});
+    assert.equal(result.status,1);assert.match(result.stderr,/ERP_V13_STOP CODESPACES_ONLY/);
+  }
+  const invalid=spawnSync("bash",[file,"main"],{encoding:"utf8",timeout:5000,
+    env:{...process.env,CODESPACES:"true",CODESPACE_NAME:"synthetic-test",GITHUB_ACTIONS:"false"}});
+  assert.equal(invalid.status,1);assert.match(invalid.stderr,/EXACT_APPROVED_SHA_REQUIRED/);
 });

@@ -50,6 +50,10 @@ const RELEASES={
     sha:"240fcc5adfe40d4caac50cfeaf1e78b308847785cc10e246d0f73a7c5f7957c7",size:66523826,source:"c96bf9a24a4ddb381a0a8cfd348f40df0e995f04"},
   "/releases/12/erp-12.apk":{key:"releases/12/erp-12.apk",name:"ERP-Android-0.12.0.apk",
     sha:"240fcc5adfe40d4caac50cfeaf1e78b308847785cc10e246d0f73a7c5f7957c7",size:66523826,source:"c96bf9a24a4ddb381a0a8cfd348f40df0e995f04"},
+  "/ERP-Android-0.13.0.apk":{key:"releases/13/erp-13.apk",name:"ERP-Android-0.13.0.apk",
+    sha:"0f049d1295d86c95dcd40c496f1b447180e839315e6b4b00044d31449acc4e23",size:66736822,source:"58a6ac077cc94c558e03ac6f057748124448445c"},
+  "/releases/13/erp-13.apk":{key:"releases/13/erp-13.apk",name:"ERP-Android-0.13.0.apk",
+    sha:"0f049d1295d86c95dcd40c496f1b447180e839315e6b4b00044d31449acc4e23",size:66736822,source:"58a6ac077cc94c558e03ac6f057748124448445c"},
 };
 const PKG="vn.erpdistribution.erp_distribution";
 const SOURCE_2="9963be10fd6d648474b826bcb5e917adbde03b5c";
@@ -63,6 +67,7 @@ const SOURCE_9="ac65f22832d72579bdbe95c851091264c8cc2af2";
 const SOURCE_10="849004502a026243c5570373b91c9f9881abba87";
 const SOURCE_11="5ea80f482613c9a1030a4e5da576e83844826c20";
 const SOURCE_12="c96bf9a24a4ddb381a0a8cfd348f40df0e995f04";
+const SOURCE_13="58a6ac077cc94c558e03ac6f057748124448445c";
 function fail(status,message){return new Response(message,{status,headers:{
   "content-type":"text/plain; charset=utf-8","cache-control":"no-store",
   "x-content-type-options":"nosniff"
@@ -75,8 +80,8 @@ function same(meta,release){
 function releaseValid(x){
   if(!x||typeof x!=="object")return false;
   const r=RELEASES["/releases/"+x.versionCode+"/erp-"+x.versionCode+".apk"];
-  const versionName=x.versionCode===2?"0.2.0":x.versionCode===3?"0.3.0":x.versionCode===4?"0.4.0":x.versionCode===5?"0.5.0":x.versionCode===6?"0.6.0":x.versionCode===7?"0.7.0":x.versionCode===8?"0.8.0":x.versionCode===9?"0.9.0":x.versionCode===10?"0.10.0":x.versionCode===11?"0.11.0":x.versionCode===12?"0.12.0":null;
-  const sourceSha=x.versionCode===2?SOURCE_2:x.versionCode===3?SOURCE_3:x.versionCode===4?SOURCE_4:x.versionCode===5?SOURCE_5:x.versionCode===6?SOURCE_6:x.versionCode===7?SOURCE_7:x.versionCode===8?SOURCE_8:x.versionCode===9?SOURCE_9:x.versionCode===10?SOURCE_10:x.versionCode===11?SOURCE_11:x.versionCode===12?SOURCE_12:null;
+  const versionName=x.versionCode===2?"0.2.0":x.versionCode===3?"0.3.0":x.versionCode===4?"0.4.0":x.versionCode===5?"0.5.0":x.versionCode===6?"0.6.0":x.versionCode===7?"0.7.0":x.versionCode===8?"0.8.0":x.versionCode===9?"0.9.0":x.versionCode===10?"0.10.0":x.versionCode===11?"0.11.0":x.versionCode===12?"0.12.0":x.versionCode===13?"0.13.0":null;
+  const sourceSha=x.versionCode===2?SOURCE_2:x.versionCode===3?SOURCE_3:x.versionCode===4?SOURCE_4:x.versionCode===5?SOURCE_5:x.versionCode===6?SOURCE_6:x.versionCode===7?SOURCE_7:x.versionCode===8?SOURCE_8:x.versionCode===9?SOURCE_9:x.versionCode===10?SOURCE_10:x.versionCode===11?SOURCE_11:x.versionCode===12?SOURCE_12:x.versionCode===13?SOURCE_13:null;
   return !!r&&!!versionName&&x.schema===1&&x.versionName===versionName&&
     x.packageName===PKG&&x.sha256===r.sha&&x.signerSha256===SIGNER&&
     x.size===r.size&&x.objectKey===r.key&&x.sourceSha===sourceSha&&
