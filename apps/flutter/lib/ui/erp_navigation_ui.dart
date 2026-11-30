@@ -91,8 +91,7 @@ class ErpHeaderTabs<T> extends StatelessWidget {
                       height:45,padding:const EdgeInsets.symmetric(horizontal:10),
                       alignment:Alignment.center,
                       color:active?const Color(0x1CFFFFFF):Colors.transparent,
-                      child:Text(item.label,maxLines:1,
-                        overflow:TextOverflow.ellipsis,
+                      child:Text(item.label,maxLines:1,overflow:TextOverflow.ellipsis,
                         style:TextStyle(color:Colors.white,
                           fontSize:13,fontWeight:active?FontWeight.w800:FontWeight.w600))),
                     Container(height:3,color:active?ErpTokens.lime:Colors.transparent),
@@ -162,9 +161,37 @@ class ErpSectionTabs<T> extends StatelessWidget {
   }
 }
 
+/// AnimatedSwitcher retains previous children on the same ModalRoute.
+/// Being mounted/current-route therefore does not imply an active workspace.
+class ErpWorkspaceActivity extends InheritedWidget {
+  final bool active;
+  const ErpWorkspaceActivity({super.key,required this.active,required super.child});
+  static bool isActive(BuildContext context){
+    var active=true;
+    // Nested section switchers must not override an inactive outer module.
+    context.visitAncestorElements((element){
+      final widget=element.widget;
+      if(widget is ErpWorkspaceActivity&&!widget.active){active=false;return false;}
+      return true;
+    });
+    return active;
+  }
+  @override bool updateShouldNotify(ErpWorkspaceActivity oldWidget)=>active!=oldWidget.active;
+}
+
+Widget _workspaceSurface(Widget child,bool active)=>ErpWorkspaceActivity(
+  key:child.key,active:active,
+  child:IgnorePointer(ignoring:!active,
+    child:ExcludeFocus(excluding:!active,child:child)));
+
 /// Reserve the entire content viewport, so switching never reflows the header.
+/// Keep a consistent keyed wrapper as current becomes previous: do not remount
+/// or discard a pending workflow just to disable its outgoing keyboard input.
 Widget erpStableSwitcherLayout(Widget? current, List<Widget> previous) =>
-  Stack(fit: StackFit.expand, children: [...previous, if (current != null) current]);
+  Stack(fit:StackFit.expand,children:[
+    for(final child in previous)_workspaceSurface(child,false),
+    if(current!=null)_workspaceSurface(current,true),
+  ]);
 
 Widget erpFadeSwitcher(Widget child, Animation<double> animation) =>
   FadeTransition(opacity: animation, child: child);
