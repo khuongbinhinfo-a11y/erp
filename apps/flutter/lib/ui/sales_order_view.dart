@@ -94,7 +94,11 @@ bool erpSalesMatchesFilter(Map<String,dynamic> row,String filter)=>switch(filter
   'delivery'=>row['status']=='CONFIRMED'&&row['versionStatus']=='CONFIRMED'&&
     row['fulfillmentStatus']=='COMPLETED'&&
     row['deliveryStatus']=='NOT_DISPATCHED',
-  'payment'=>erpSalesHasDebt(row),
+  // Keep the legacy collection queue for delivered orders not yet marked paid,
+  // including historical NOT_DUE rows. Only the debt filter claims receivables.
+  'payment'=>row['status']=='CONFIRMED'&&row['versionStatus']=='CONFIRMED'&&
+    const ['DELIVERED','PARTIAL'].contains(row['deliveryStatus'])&&
+    const ['NOT_DUE','PARTIAL'].contains(row['paymentStatus']),
   'cancelled'=>row['status']=='CANCELLED',
   _=>true,
 };

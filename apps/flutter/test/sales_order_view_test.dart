@@ -29,7 +29,9 @@ void main(){
     expect(erpSalesMatchesFilter(order,'delivery'),isTrue);
     expect(erpSalesProgressText('COMPLETED','warehouse'),'Đã xuất kho');
     order['deliveryStatus']='DELIVERED';
+    // Legacy collection queue includes delivered NOT_DUE; it is not debt.
     expect(erpSalesMatchesFilter(order,'payment'),isTrue);
+    expect(erpSalesMatchesFilter(order,'debt'),isFalse);
     order['paymentStatus']='PAID';
     expect(erpSalesMatchesFilter(order,'payment'),isFalse);
     order['status']='CONFIRMED';
@@ -123,6 +125,9 @@ void main(){
         expect(erpSalesMatchesFilter(row,'payment'),isFalse);
         row['paymentStatus']='NOT_DUE';
         expect(erpSalesStage(row),ErpSalesStage.partialDelivery);
+        expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+        expect(erpSalesMatchesFilter(row,'payment'),isTrue); // legacy collection queue
+        row['paymentStatus']='UNKNOWN';
         expect(erpSalesMatchesFilter(row,'debt'),isFalse);
         expect(erpSalesMatchesFilter(row,'payment'),isFalse);
         row['deliveryStatus']='DELIVERED';
