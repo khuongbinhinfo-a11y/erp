@@ -1,0 +1,49 @@
+name: T5-D task source transfer
+on:
+  push:
+    branches: [agent/t5-d-execution-completion]
+    paths: [.github/workflows/t5d-apply-task-patch.yml]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.repository == 'khuongbinhinfo-a11y/erp' && github.ref == 'refs/heads/agent/t5-d-execution-completion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.ref }}
+      - name: Verify exact baseline and reviewed patch checksum
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^)" = '7088c77ddbffdb7ee95163ca3d8af24f4a136887'
+          git diff --exit-code 8efa710ec4355acbb2cfe960c60f04e848ab143f HEAD -- apps backend docs
+          python3 - <<'PY'
+          import base64, hashlib, lzma, pathlib
+          payload = ''.join(pathlib.Path(f'.t5d-transfer/part-{i:02d}').read_text().strip() for i in range(4))
+          patch = lzma.decompress(base64.b64decode(payload, validate=True))
+          assert hashlib.sha256(patch).hexdigest() == '0d681c352fd164e6643ffc212edb4d16adec4f96f4a5e1bb3a44dd118b7d5b3e'
+          pathlib.Path('/tmp/t5d-reviewed.patch').write_bytes(patch)
+          PY
+          git apply --check --unidiff-zero /tmp/t5d-reviewed.patch
+          git apply --unidiff-zero /tmp/t5d-reviewed.patch
+          git diff --check
+      - name: Commit task source without touching main or deployment
+        run: |
+          set -euo pipefail
+          git add apps backend docs
+          python3 - <<'PY'
+          import subprocess
+          paths = subprocess.check_output(['git','diff','--cached','--name-only'],text=True).splitlines()
+          assert paths and all(p.startswith(('apps/flutter/','backend/','docs/')) for p in paths)
+          assert not any(p.startswith('backend/db/migrations/00') and not p.endswith('0032_t5d_execution_lifecycle.sql') for p in paths)
+          PY
+          git config user.name 'ERP Task Agent'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'feat(t5d): acceptance, reconciled trip closure and canonical later payments'
+          git push origin HEAD:refs/heads/agent/t5-d-execution-completion
