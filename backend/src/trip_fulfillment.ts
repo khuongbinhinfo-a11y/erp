@@ -190,6 +190,17 @@ export async function dispatchTrip(db:PoolClient,c:MutationContext,input:TripSco
  await requireT3c(db);
  if(!input.lines.length||input.lines.length>100)
   throw new InventoryFault(400,"TRIP_LINES_REQUIRED");
+ // Follow execution lock order (trip before order) to serialize dispatch/close.
+ const linked=await db.query<{id:string}>(`SELECT t.id FROM delivery_trip t JOIN delivery_trip_stop s
+  ON s.installation_id=t.installation_id AND s.branch_id=t.branch_id AND s.trip_id=t.id
+  WHERE s.installation_id=$1 AND s.branch_id=$2 AND s.order_id=$3 FOR UPDATE OF t`,
+  [c.installationId,input.branchId,input.orderId]);
+ if(linked.rows[0]){
+  const closed=await db.query(`SELECT 1 FROM delivery_trip_completion
+   WHERE installation_id=$1 AND branch_id=$2 AND trip_id=$3`,
+   [c.installationId,input.branchId,linked.rows[0].id]);
+  if(closed.rowCount)throw new InventoryFault(409,"TRIP_ALREADY_COMPLETED");
+ }
  await lockTrip(db,c,input);
  const t=c.installationId,b=input.branchId,w=input.warehouseId,id=input.orderId;
  const seen=new Set<string>();

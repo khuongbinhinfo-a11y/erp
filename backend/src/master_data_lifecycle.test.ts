@@ -25,8 +25,8 @@ test("0031 Master Data: unit, vehicle, location and lot corrections preserve imm
   const u=new URL(source!);u.pathname="/"+name;
   db=new Pool({connectionString:u.toString(),max:7,query_timeout:20000});
   db.on("error",()=>{});
-  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).applied.length,31);
-  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).skipped.length,31);
+  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).applied.length,32);
+  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).skipped.length,32);
   const pass="Master-test-"+randomUUID();
   const own=await bootstrapInstallation(db,{code:"master-ci",displayName:"Test Master",
    adminLogin:"owner",adminPassword:pass});

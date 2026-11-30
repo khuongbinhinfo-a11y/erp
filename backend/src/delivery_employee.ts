@@ -42,7 +42,9 @@ export async function updateEmployee(db:PoolClient,c:MutationContext,s:Pick<Trip
     AND t.branch_id=d.branch_id AND t.warehouse_id=d.warehouse_id
     AND t.driver_id=d.id
    WHERE d.installation_id=$1 AND d.branch_id=$2 AND d.employee_id=$3
-    AND t.status IN ('PLANNED','LOCKED') LIMIT 1`,
+    AND t.status IN ('PLANNED','LOCKED')
+    AND NOT EXISTS(SELECT 1 FROM delivery_trip_completion c WHERE
+     c.installation_id=t.installation_id AND c.branch_id=t.branch_id AND c.trip_id=t.id) LIMIT 1`,
    [c.installationId,s.branchId,employeeId]);
   if(pending.rowCount)fail("EMPLOYEE_HAS_PENDING_TRIPS");
  }

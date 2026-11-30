@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'identity_client.dart';
 import 'trip_execution_panel.dart';
+import 'trip_execution_print.dart';
 
 /// Driver-only, assigned trips. No broad dispatcher trip/price list access.
 class DriverTripWorkspace extends StatefulWidget{
@@ -101,7 +102,7 @@ class _DriverTripWorkspaceState extends State<DriverTripWorkspace>{
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
          Text(trip['tripNo']?.toString()??'Chuyến giao',
           style:const TextStyle(fontWeight:FontWeight.w700)),
-         Text('${trip['plannedDate']} · ${trip['stopCount']} điểm',
+         Text('${trip['plannedDate']} · ${trip['stopCount']} điểm · ${tripExecutionStatusLabel(trip['status'])}',
           style:const TextStyle(fontSize:12))
         ])),
         if(trip['id']==selected)const Icon(Icons.check_circle_outline)

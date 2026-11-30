@@ -116,3 +116,9 @@ Mỗi lô ghi issue + SHA repo phụ/main chính, CI/Codex, migration/backend c�
 - ARCHITECTURE_DECISIONS.md, DOMAIN_INVARIANTS.md, QA_MATRIX.md: tuân theo cập nhật V4.
 - LEGACY_BUSINESS_PORT_PLAN.md, BUSINESS_UX_PARITY_REBASELINE_20261121.md: lịch sử audit/use-case mapping, không còn thứ tự triển khai/scope MCP Retail/prod status hiện hành; nếu xung đột, V4 ưu tiên.
 - PRODUCTION_RUNBOOK.md, DEV_WORKFLOW.md: kỹ thuật tham khảo có phần lịch sử; quy trình mục 7 V4 ưu tiên. Luôn xác minh target và script hiện hành.
+
+### T5-D completion work - 30/11/2026
+Current owner task is T5-D, not historical T0/T2 and not Master Data #127.
+See [T5-D execution completion audit, decisions and release gates](T5_D_EXECUTION_COMPLETION_20261130.md).
+Issue #111 remains OPEN until runtime/UAT evidence. Additive 0032 requires independent migration approval.
+Keep the Production-only / complete Android OTA SOP; no preview or shortcut from CI to DONE.
