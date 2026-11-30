@@ -1,6 +1,9 @@
 # ERP — Quy tắc bắt buộc cho mọi agent/chat
 Đọc [MASTER_PLAN](docs/MASTER_PLAN.md) trước khi sửa. Owner decision 24/11/2026.
 
+> **Quyết định owner 30/11/2026 — quy tắc ưu tiên cho MỌI agent/chat:** đọc [SOP Production-only & Android OTA](docs/ANDROID_RELEASE_SOP.md) trước bất kỳ release nào. **Không tạo/deploy/gửi Preview, preview URL, preview environment hay demo build; chỉ triển khai Production được owner cho phép.** CI/PR/Codex là gate kiểm thử mã, không phải Preview deployment. **Mỗi lần phát hành APK bắt buộc hoàn tất cả signed APK + R2 full read-back + Worker/backend Production + releases/latest.json đã kích hoạt + nút Cập nhật trong APK cũ tải/cài thành công trên Android thật cho quản trị và nhân viên hợp lệ.** Có APK ở R2, link tải hay PRIMARY_OWNER canary chưa phải DONE. Agent tự chịu trách nhiệm hoàn thiện end-to-end, không buộc owner nhắc lại R2/latest.json hoặc tự tải APK/debug. Giữ owner approval, UAT máy thật và các bất biến an toàn; nếu thiếu bằng chứng, báo BLOCKED, không bịa 100% hoặc tự bypass.
+
+
 ## Nghiệp vụ
 - Không viết lại backend/app từ đầu. Copy/adapt code nghiệp vụ **và tests** từ legacy read-only; giữ foundation ERP đã đúng. Kiểm dependency, lỗi nguồn, xung đột API/schema/Decimal/RBAC/transaction/ledger/audit/idempotency và ảnh hưởng liên module trước khi copy. Characterization + regression tests; không mang lỗi cũ sang, không tự cắt nghiệp vụ.
 - Ghi ma trận source SHA/path:line → target → KEEP/COPY-ADAPT/CONSOLIDATE/DROP/MISSING, lý do và test. Không duplicate engine giá/ledger; không copy raw migration, data/PII/secrets/assets khách cũ. Hai repo cũ chỉ đọc.
