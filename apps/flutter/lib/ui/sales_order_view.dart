@@ -26,20 +26,20 @@ ErpSalesStage erpSalesStage(Map<String,dynamic> row){
   if(status!='CONFIRMED'||version!='CONFIRMED')return ErpSalesStage.unknown;
   final warehouse=row['fulfillmentStatus'],delivery=row['deliveryStatus'],payment=row['paymentStatus'];
   if(delivery=='RETURNED')return ErpSalesStage.returned;
-  if(warehouse=='COMPLETED'){
-    // MANUAL completion posts terminal quantities; TRIP PARTIAL can still
-    // have goods on the vehicle even when all current receivables are paid.
-    final terminal=delivery=='DELIVERED'||
-      (delivery=='PARTIAL'&&erpSalesDeliveryChoice(row)=='MANUAL');
-    if(terminal){
-      if(payment=='PAID')return ErpSalesStage.completed;
-      if(payment=='PARTIAL')return ErpSalesStage.debt;
-      return ErpSalesStage.delivered;
-    }
-    if(delivery=='PARTIAL')return payment=='PARTIAL'?
-      ErpSalesStage.partialDeliveryDebt:ErpSalesStage.partialDelivery;
-    if(delivery=='NOT_DISPATCHED'&&payment=='NOT_DUE')return ErpSalesStage.issued;
+  // TRIP can depart and deliver after a partial dispatch. Delivery and AR
+  // are independent server facts, not gated on complete warehouse fulfillment.
+  // Only a terminal MANUAL partial completion is equivalent to delivered.
+  final terminal=delivery=='DELIVERED'||
+    (delivery=='PARTIAL'&&warehouse=='COMPLETED'&&erpSalesDeliveryChoice(row)=='MANUAL');
+  if(terminal){
+    if(payment=='PAID')return ErpSalesStage.completed;
+    if(payment=='PARTIAL')return ErpSalesStage.debt;
+    return ErpSalesStage.delivered;
   }
+  if(delivery=='PARTIAL')return payment=='PARTIAL'?
+    ErpSalesStage.partialDeliveryDebt:ErpSalesStage.partialDelivery;
+  if(warehouse=='COMPLETED'&&delivery=='NOT_DISPATCHED'&&payment=='NOT_DUE')
+    return ErpSalesStage.issued;
   if(delivery=='NOT_DISPATCHED'&&payment=='NOT_DUE'){
     if(warehouse=='NOT_ALLOCATED')return ErpSalesStage.confirmed;
     if(warehouse=='ALLOCATED')return ErpSalesStage.allocated;
@@ -67,7 +67,6 @@ String erpSalesStageText(ErpSalesStage stage)=>switch(stage){
 
 bool erpSalesHasDebt(Map<String,dynamic> row)=>
   row['status']=='CONFIRMED'&&row['versionStatus']=='CONFIRMED'&&
-  row['fulfillmentStatus']=='COMPLETED'&&
   const ['DELIVERED','PARTIAL'].contains(row['deliveryStatus'])&&
   row['paymentStatus']=='PARTIAL';
 
@@ -95,10 +94,7 @@ bool erpSalesMatchesFilter(Map<String,dynamic> row,String filter)=>switch(filter
   'delivery'=>row['status']=='CONFIRMED'&&row['versionStatus']=='CONFIRMED'&&
     row['fulfillmentStatus']=='COMPLETED'&&
     row['deliveryStatus']=='NOT_DISPATCHED',
-  'payment'=>row['status']=='CONFIRMED'&&row['versionStatus']=='CONFIRMED'&&
-    row['fulfillmentStatus']=='COMPLETED'&&
-    const ['DELIVERED','PARTIAL'].contains(row['deliveryStatus'])&&
-    row['paymentStatus']!='PAID',
+  'payment'=>erpSalesHasDebt(row),
   'cancelled'=>row['status']=='CANCELLED',
   _=>true,
 };

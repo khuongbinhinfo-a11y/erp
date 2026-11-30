@@ -98,4 +98,61 @@ void main(){
     row.remove('deliveryStatus');
     expect(erpSalesStage(row),ErpSalesStage.unknown);
   });
+
+  test('trip partial dispatch delivery and receivable progress are independent of warehouse',(){
+    // dispatchTrip can leave PARTIAL, executeStart accepts any issued rows,
+    // then executeAttempt posts partial delivery and receivables.
+    for(final stock in ['PARTIAL','COMPLETED']){
+      for(final modeInShipping in [false,true]){
+        final row=<String,dynamic>{
+          'status':'CONFIRMED','versionStatus':'CONFIRMED',
+          'fulfillmentStatus':stock,'deliveryStatus':'PARTIAL','paymentStatus':'PARTIAL',
+          if(modeInShipping)'shipping':{'deliveryChoice':'TRIP'} else 'deliveryChoice':'TRIP',
+        };
+        expect(erpSalesStage(row),ErpSalesStage.partialDeliveryDebt);
+        expect(erpSalesStageText(erpSalesStage(row)),'Giao một phần · Còn nợ');
+        expect(erpSalesMatchesFilter(row,'confirmed'),isFalse);
+        expect(erpSalesMatchesFilter(row,'warehouse'),isFalse);
+        expect(erpSalesMatchesFilter(row,'completed'),isFalse);
+        expect(erpSalesMatchesFilter(row,'debt'),isTrue);
+        expect(erpSalesMatchesFilter(row,'payment'),isTrue);
+        row['paymentStatus']='PAID';
+        expect(erpSalesStage(row),ErpSalesStage.partialDelivery);
+        expect(erpSalesMatchesFilter(row,'completed'),isFalse);
+        expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+        expect(erpSalesMatchesFilter(row,'payment'),isFalse);
+        row['paymentStatus']='NOT_DUE';
+        expect(erpSalesStage(row),ErpSalesStage.partialDelivery);
+        expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+        expect(erpSalesMatchesFilter(row,'payment'),isFalse);
+        row['deliveryStatus']='DELIVERED';
+        row['paymentStatus']='PARTIAL';
+        expect(erpSalesStage(row),ErpSalesStage.debt);
+        expect(erpSalesMatchesFilter(row,'debt'),isTrue);
+        expect(erpSalesMatchesFilter(row,'payment'),isTrue);
+        row['paymentStatus']='PAID';
+        expect(erpSalesStage(row),ErpSalesStage.completed);
+        expect(erpSalesMatchesFilter(row,'completed'),isTrue);
+        row['deliveryStatus']='RETURNED';
+        row['paymentStatus']='NOT_DUE';
+        expect(erpSalesStage(row),ErpSalesStage.returned);
+        expect(erpSalesMatchesFilter(row,'completed'),isFalse);
+        expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+        row['deliveryStatus']='PARTIAL';
+        row['paymentStatus']='PARTIAL';
+        row['status']='CANCELLED';
+        expect(erpSalesStage(row),ErpSalesStage.cancelled);
+        expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+        expect(erpSalesMatchesFilter(row,'payment'),isFalse);
+      }
+    }
+    final manual=<String,dynamic>{
+      'status':'CONFIRMED','versionStatus':'CONFIRMED','deliveryChoice':'MANUAL',
+      'fulfillmentStatus':'PARTIAL','deliveryStatus':'PARTIAL','paymentStatus':'PAID',
+    };
+    expect(erpSalesStage(manual),ErpSalesStage.partialDelivery);
+    expect(erpSalesMatchesFilter(manual,'completed'),isFalse);
+    manual['fulfillmentStatus']='COMPLETED';
+    expect(erpSalesStage(manual),ErpSalesStage.completed);
+  });
 }
