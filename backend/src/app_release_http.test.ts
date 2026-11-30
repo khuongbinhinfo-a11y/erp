@@ -72,8 +72,8 @@ test("v10 in-app UAT appears only to authenticated PRIMARY_OWNER while global la
   // Non-owner must never receive the v10 candidate.
   assert.strictEqual(selectOwnerAndroidUatRelease(active9,false),active9);
   assert.equal(selectOwnerAndroidUatRelease(null,true),null);
-  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,versionCode:8},true).versionCode,8);
-  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,signerSha256:"f".repeat(64)},true).versionCode,9);
+  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,versionCode:8},true)!.versionCode,8);
+  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,signerSha256:"f".repeat(64)},true)!.versionCode,9);
   const uat=selectOwnerAndroidUatRelease(active9,true)!;
   assert.equal(uat.versionCode,10);
   assert.equal(uat.versionName,"0.10.0");
