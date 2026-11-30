@@ -1,0 +1,42 @@
+name: T5-D final review source transfer
+on:
+  push:
+    branches: [agent/t5-d-review-transfer]
+    paths: [.github/workflows/t5d-review2-blobs.yml]
+permissions:
+  contents: write
+jobs:
+  blobs:
+    if: github.repository == 'khuongbinhinfo-a11y/erp' && github.ref == 'refs/heads/agent/t5-d-review-transfer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0690197ed42a71ca3ffed5035a03f65deeaf1bc9
+          persist-credentials: false
+      - name: Verify exact patch and store reviewed source objects only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64,hashlib,lzma,pathlib,subprocess,json
+          payload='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'
+          raw=lzma.decompress(base64.b64decode(payload,validate=True))
+          assert hashlib.sha256(raw).hexdigest()=='e963e5e1e5b30210363f7a9223dfabab97a48d5b778413f8aeb280b221291f1d'
+          pathlib.Path('/tmp/t5d-review2.patch').write_bytes(raw)
+          subprocess.run(['git','apply','--check','--unidiff-zero','/tmp/t5d-review2.patch'],check=True)
+          subprocess.run(['git','apply','--unidiff-zero','/tmp/t5d-review2.patch'],check=True)
+          subprocess.run(['git','diff','--check'],check=True)
+          manifest={
+           'backend/src/delivery_execution.test.ts':'7f012774bef82fbb142208a7ff05b48ac538d5ee',
+           'apps/flutter/lib/ui/sales_workspace.dart':'4652c73504a30a18975cd7af40c0d82f53cbae22',
+           'apps/flutter/test/trip_execution_lifecycle_test.dart':'ff787eb879d44a7e514351f2f00ecc8ea7b1b4f9',
+           'apps/flutter/test/sales_trip_payment_entry_test.dart':'e125007c3dd9d60d4dc20aba99cd77d78eab3692'}
+          for path,sha in manifest.items():
+           assert subprocess.check_output(['git','hash-object',path],text=True).strip()==sha
+           body=json.dumps({'encoding':'base64','content':base64.b64encode(pathlib.Path(path).read_bytes()).decode()})
+           result=subprocess.run(['gh','api','--method','POST','repos/khuongbinhinfo-a11y/erp/git/blobs','--input','-','--jq','.sha'],input=body,text=True,capture_output=True,check=True)
+           assert result.stdout.strip()==sha
+           print('ERP_T5D_REVIEW_BLOB',path,sha)
+          PY
