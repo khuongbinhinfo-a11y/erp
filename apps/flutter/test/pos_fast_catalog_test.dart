@@ -132,7 +132,14 @@ void main(){
     expect(find.byType(ChoiceChip),findsNWidgets(2));
     price='15000';available='5';
     await tester.sendKeyEvent(LogicalKeyboardKey.f6);await tester.pumpAndSettle();
-    expect(find.text('15,000 ₫ / cái'),findsOneWidget);
+    // The catalogue and basket both display a unit price. Verify each surface
+    // explicitly instead of assuming that price text is globally unique.
+    final advisory=find.byKey(const ValueKey('pos-price-$s'));
+    expect(advisory,findsOneWidget);
+    expect(tester.widget<Text>(advisory).data,'15,000 ₫ / cái');
+    expect(find.descendant(of:find.byKey(const ValueKey('pos-cart')),
+      matching:find.text('15,000 ₫ / cái')),findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('pos-grand-total'))).data,'15,000 ₫');
     expect(find.text('Khả dụng: 5 cái'),findsOneWidget);
     expect(calls.where((x)=>x.contains('/v1/pos/checkouts')),isEmpty);
     final photos=calls.where((x)=>x.contains('/media')).length;
