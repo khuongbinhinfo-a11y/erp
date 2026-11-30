@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'identity_client.dart';
 import 'erp_tokens.dart';
 import 'trip_execution_panel.dart';
+import 'trip_execution_print.dart';
 
 /// T5-C: canonical staff-linked drivers in trip planning; no inventory, AR or COD posting.
 class DeliveryTripWorkspace extends StatefulWidget{
@@ -557,7 +558,7 @@ class _DeliveryTripWorkspaceState extends State<DeliveryTripWorkspace>{
      child:Row(children:[Expanded(child:Column(
       crossAxisAlignment:CrossAxisAlignment.start,children:[
        Text(t['tripNo']?.toString()??'',style:const TextStyle(fontWeight:FontWeight.w700)),
-       Text('${t['plannedDate']} · ${t['stopCount']} điểm · ${status(t['status'])}',
+       Text('${t['plannedDate']} · ${t['stopCount']} điểm · ${t['status']=='LOCKED'?tripExecutionStatusLabel(t['executionStatus']):status(t['status'])}',
         style:TextStyle(fontSize:12,color:p.muted)),
        if(t['driverName']!=null)Text('${t['driverName']} · ${t['licensePlate']??''}',
         maxLines:1,overflow:TextOverflow.ellipsis),
@@ -580,7 +581,7 @@ class _DeliveryTripWorkspaceState extends State<DeliveryTripWorkspace>{
   final editable=d['status']=='DRAFT'&&canManage&&!busy;
   return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
    Row(children:[
-    Expanded(child:Text('${d['tripNo']} · ${status(d['status'])}',
+    Expanded(child:Text('${d['tripNo']} · ${d['status']=='LOCKED'?tripExecutionStatusLabel(d['executionStatus']):status(d['status'])}',
      style:const TextStyle(fontWeight:FontWeight.w800))),
     Text('${stops.length} điểm',style:TextStyle(color:p.muted)),
    ]),

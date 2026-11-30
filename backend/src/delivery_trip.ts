@@ -72,13 +72,8 @@ export async function updateVehicle(db:PoolClient,c:MutationContext,s:TripScope,
   const active=await db.query(`SELECT 1 FROM delivery_trip t
    WHERE t.installation_id=$1 AND t.branch_id=$2 AND t.warehouse_id=$3 AND t.vehicle_id=$4
    AND t.status IN ('DRAFT','PLANNED','LOCKED')
-   AND (NOT EXISTS(SELECT 1 FROM delivery_trip_stop st WHERE st.installation_id=t.installation_id
-     AND st.branch_id=t.branch_id AND st.trip_id=t.id) OR EXISTS(
-     SELECT 1 FROM delivery_trip_stop st JOIN sales_order o
-      ON o.installation_id=st.installation_id AND o.branch_id=st.branch_id AND o.id=st.order_id
-     WHERE st.installation_id=t.installation_id AND st.branch_id=t.branch_id
-      AND st.trip_id=t.id AND o.delivery_status NOT IN ('DELIVERED','RETURNED')
-   )) LIMIT 1`,[c.installationId,s.branchId,s.warehouseId,vehicleId]);
+   AND NOT EXISTS(SELECT 1 FROM delivery_trip_completion c
+    WHERE c.installation_id=t.installation_id AND c.branch_id=t.branch_id AND c.trip_id=t.id) LIMIT 1`,[c.installationId,s.branchId,s.warehouseId,vehicleId]);
   if(active.rowCount)throw new DeliveryTripFault(409,"VEHICLE_HAS_ACTIVE_TRIP");
  }
  const r=await db.query(`UPDATE delivery_vehicle
@@ -92,6 +87,10 @@ export async function updateVehicle(db:PoolClient,c:MutationContext,s:TripScope,
 }
 export async function tripList(db:PoolClient,t:string,s:TripScope,offset=0){
  return (await db.query(`SELECT t.id,t.trip_no AS "tripNo",t.status,t.revision::integer,
+ CASE WHEN EXISTS(SELECT 1 FROM delivery_trip_completion x WHERE x.installation_id=t.installation_id AND x.branch_id=t.branch_id AND x.trip_id=t.id) THEN 'COMPLETED'
+  WHEN EXISTS(SELECT 1 FROM delivery_trip_departure x WHERE x.installation_id=t.installation_id AND x.branch_id=t.branch_id AND x.trip_id=t.id) THEN 'DEPARTED'
+  WHEN EXISTS(SELECT 1 FROM delivery_trip_acceptance x WHERE x.installation_id=t.installation_id AND x.branch_id=t.branch_id AND x.trip_id=t.id) THEN 'ACCEPTED'
+  ELSE t.status END AS "executionStatus",
  t.planned_date::text AS "plannedDate",t.note,t.vehicle_id AS "vehicleId",
  t.driver_id AS "driverId",COALESCE(e.full_name,d.name) AS "driverName",
  v.license_plate AS "licensePlate",count(st.order_id)::integer AS "stopCount"
@@ -132,6 +131,10 @@ export async function tripEligible(db:PoolClient,t:string,s:TripScope,offset=0,s
 }
 export async function tripDetail(db:PoolClient,t:string,s:TripScope,id:string){
  const h=await db.query(`SELECT t.id,t.trip_no AS "tripNo",t.status,t.revision::integer,
+ CASE WHEN EXISTS(SELECT 1 FROM delivery_trip_completion x WHERE x.installation_id=t.installation_id AND x.branch_id=t.branch_id AND x.trip_id=t.id) THEN 'COMPLETED'
+  WHEN EXISTS(SELECT 1 FROM delivery_trip_departure x WHERE x.installation_id=t.installation_id AND x.branch_id=t.branch_id AND x.trip_id=t.id) THEN 'DEPARTED'
+  WHEN EXISTS(SELECT 1 FROM delivery_trip_acceptance x WHERE x.installation_id=t.installation_id AND x.branch_id=t.branch_id AND x.trip_id=t.id) THEN 'ACCEPTED'
+  ELSE t.status END AS "executionStatus",
  t.planned_date::text AS "plannedDate",t.note,t.vehicle_id AS "vehicleId",
  t.driver_id AS "driverId",COALESCE(e.full_name,d.name) AS "driverName",v.license_plate AS "licensePlate"
  FROM delivery_trip t LEFT JOIN delivery_driver d ON

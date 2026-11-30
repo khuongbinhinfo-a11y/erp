@@ -205,7 +205,9 @@ export async function handleOrgEmployeeHttp(req:IncomingMessage,res:ServerRespon
          AND tr.branch_id=d.branch_id AND tr.warehouse_id=d.warehouse_id
          AND tr.driver_id=d.id WHERE d.installation_id=$1
          AND d.branch_id=$2 AND d.employee_id=$3
-         AND tr.status IN ('PLANNED','LOCKED') LIMIT 1`,
+         AND tr.status IN ('PLANNED','LOCKED')
+    AND NOT EXISTS(SELECT 1 FROM delivery_trip_completion c WHERE
+     c.installation_id=tr.installation_id AND c.branch_id=tr.branch_id AND c.trip_id=tr.id) LIMIT 1`,
         [t,branchId,prior.rows[0].id]);
        if(pending.rowCount)fail(409,"EMPLOYEE_HAS_PENDING_TRIPS");
        await db.query(`UPDATE org_employee SET account_user_id=NULL,

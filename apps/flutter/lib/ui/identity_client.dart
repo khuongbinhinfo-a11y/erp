@@ -1040,10 +1040,12 @@ class ErpIdentityClient {
   /// trip cannot submit a different command until receipt reconciliation.
   Future<Map<String,dynamic>> deliveryExecutionWrite(IdentitySession session,
       String action,Map<String,dynamic> payload,int revision)async{
-    if(!const {'start','attempt','return','collect','handover'}.contains(action))
+    if(!const {'accept','start','attempt','return','collect','handover','complete','settle'}.contains(action))
       throw const ErpApiError(400,'Thao tác giao hàng không hợp lệ.');
     final b=payload['branchId'],w=payload['warehouseId'],trip=payload['tripId'];
-    final permission=action=='start'||action=='return'?'delivery.update':
+    final permission=action=='settle'?'finance.payments.record':
+      action=='return'?'delivery.update':
+      action=='complete'?'delivery.reconcile':
       action=='handover'?'delivery.cod.handover':'delivery.execute';
     final warehousePermission=action=='return'?'inventory.post':'inventory.read';
     if(b is! String||w is! String||trip is! String||

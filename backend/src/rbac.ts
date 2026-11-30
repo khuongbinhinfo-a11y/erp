@@ -47,6 +47,7 @@ export const PERMISSIONS = {
   "delivery.update": "branch",
   "delivery.execute": "branch",
   "delivery.cod.handover": "branch",
+  "delivery.reconcile": "branch",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

@@ -24,7 +24,7 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   const dsn=new URL(connection!);dsn.pathname="/"+name;
   db=new Pool({connectionString:dsn.toString(),max:10,query_timeout:25000});
   db.on("error",()=>{});
-  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).applied.length,31);
+  assert.equal((await applyMigrations(db,resolve(process.cwd(),"db/migrations"))).applied.length,32);
   const password="t5d-"+randomUUID();
   const root=await bootstrapInstallation(db,{code:"t5d",displayName:"Delivery execution",
    adminLogin:"owner",adminPassword:password});
@@ -108,9 +108,39 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   const noDispatch=await write(exec+"attempt",{
    ...body,orderId,result:"DELIVERED_FULL"},issued.data.revision);
   assert.equal(noDispatch.status,409,"start required before attempt");
+  assert.equal((await write(exec+"start",body,3)).data.error.code,"TRIP_ACCEPTANCE_REQUIRED");
+  // An authenticated driver with the SAME warehouse grant must not see or mutate another driver's trip.
+  const other=randomUUID(),driverRole=randomUUID();
+  await db.query(`INSERT INTO app_user(installation_id,id,login_name,password_hash)
+   SELECT installation_id,$2,'other-driver',password_hash FROM app_user
+   WHERE installation_id=$1 AND id=$3`,[t,other,owner]);
+  await db.query(`INSERT INTO app_role(installation_id,id,code) VALUES($1,$2,'T5D_DRIVER')`,[t,driverRole]);
+  for(const code of ['delivery.execute','inventory.read'])await db.query(
+   `INSERT INTO role_permission VALUES($1,$2,$3)`,[t,driverRole,code]);
+  await db.query(`INSERT INTO user_role VALUES($1,$2,$3,$4)`,[t,other,driverRole,b]);
+  await db.query(`INSERT INTO user_role_warehouse(installation_id,user_id,role_id,branch_id,warehouse_id)
+   VALUES($1,$2,$3,$4,$5)`,[t,other,driverRole,b,w]);
+  const otherLogin=await call('/v1/auth/login','POST',{loginName:'other-driver',password});
+  assert.equal(otherLogin.status,200,JSON.stringify(otherLogin.data));
+  const otherToken=otherLogin.data.token;
+  assert.deepEqual((await call(exec+'scopes','GET',undefined,otherToken)).data.warehouses,[]);
+  assert.deepEqual((await call(exec+'trips?'+new URLSearchParams(s),'GET',undefined,otherToken)).data.items,[]);
+  assert.equal((await call(exec+'read'+qs,'GET',undefined,otherToken)).status,403);
+  assert.equal((await call(exec+'accept','POST',body,otherToken,
+   {'if-match':'3','idempotency-key':'wrong-'+randomUUID()})).status,403);
+  // Driver start must not depend on dispatcher's update/orders permissions.
+  const oldPermissions=await db.query(`DELETE FROM role_permission WHERE installation_id=$1
+   AND permission_code IN ('delivery.update','orders.read') RETURNING *`,[t]);
+  const acceptKey='accept-'+randomUUID();
+  const accepted=await write(exec+'accept',body,3,acceptKey);
+  assert.equal(accepted.status,201,JSON.stringify(accepted.data));
+  assert.deepEqual((await write(exec+'accept',body,3,acceptKey)).data,accepted.data);
+  assert.equal((await call(exec+'read'+qs,'GET',undefined,token)).data.execution.status,'ACCEPTED');
   const startKey="start-"+randomUUID();
   const start=await write(exec+"start",body,3,startKey);
   assert.equal(start.status,201,JSON.stringify(start.data));
+  for(const row of oldPermissions.rows)await db.query(`INSERT INTO role_permission VALUES($1,$2,$3)`,
+   [row.installation_id,row.role_id,row.permission_code]);
   assert.deepEqual((await write(exec+"start",body,3,startKey)).data,start.data);
   assert.equal((await write(exec+"start",body,3)).status,409);
   const read=await call(exec+"read"+qs,"GET",undefined,token);
@@ -217,8 +247,22 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   assert.equal(zero.status,200,JSON.stringify(zero.data));
   assert.equal(zero.data.recorded,false);
   assert.equal((await write(exec+"collect",{...paymentBody,amount:"4000"},paid.data.revision)).status,409);
+  const vehiclePath='/v1/delivery/vehicles/'+vehicle.data.resource.id+'/update';
+  assert.equal((await write(vehiclePath,{...s,active:false},0)).status,409,
+   'vehicle remains active until physical goods and cash are reconciled');
+  const unsettled=(await call(exec+'read'+qs,'GET',undefined,token)).data.execution;
+  assert.equal(unsettled.reconciliation.stockReconciled,true);
+  assert.equal(unsettled.reconciliation.cashReconciled,false);
+  assert.equal((await write(exec+'complete',{...body,reconciliationToken:unsettled.reconciliationToken},3)).data.error.code,
+   'TRIP_COD_UNSETTLED');
+  const partHandover=await write(exec+'handover',{...body,collectionLines:[{
+   collectionId:paid.data.collectionId,amount:'400'}]},3);
+  assert.equal(partHandover.status,201,JSON.stringify(partHandover.data));
+  const mid=(await call(exec+'read'+qs,'GET',undefined,token)).data.execution;
+  assert.equal(mid.reconciliation.cashOnHand,'600');
+  assert.equal(mid.reconciliation.canComplete,false);
   const handBody={...body,collectionLines:[{
-   collectionId:paid.data.collectionId,amount:"1000"}]};
+   collectionId:paid.data.collectionId,amount:"600"}]};
   const handKey="handover-"+randomUUID();
   const hand=await write(exec+"handover",handBody,3,handKey);
   assert.equal(hand.status,201,JSON.stringify(hand.data));
@@ -237,11 +281,54 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   await assert.rejects(db.query(`UPDATE delivery_trip_attempt SET amount=0
    WHERE installation_id=$1 AND branch_id=$2 AND id=$3`,
    [t,b,partial.data.id]),/immutable/i);
+  // A historical header may never receive extra lines, even before trip close.
+  await assert.rejects(db.query(`INSERT INTO delivery_trip_return_line
+   (installation_id,branch_id,return_id,source_line,dispatch_id,dispatch_source_line,
+    product_id,quantity_base) VALUES($1,$2,$3,99,$4,1,$5,0.1)`,
+   [t,b,returned.data.id,dispatchId,product.data.id]),/Posted execution document/);
+  assert.equal((await write(exec+'complete',{...body,reconciliationToken:unsettled.reconciliationToken},3)).data.error.code,
+   'TRIP_RECONCILIATION_STALE');
+  const ready=(await call(exec+'read'+qs,'GET',undefined,token)).data.execution;
+  assert.equal(ready.reconciliation.canComplete,true);
+  assert.equal(ready.reconciliation.outstandingReceivable,'2000','unpaid credit is NOT forgiven at logistics close');
+  const closeBody={...body,reconciliationToken:ready.reconciliationToken};
+  const closeKeys=['close-a-'+randomUUID(),'close-b-'+randomUUID()];
+  const close=await Promise.all(closeKeys.map(key=>write(exec+'complete',closeBody,3,key)));
+  assert.deepEqual(close.map(x=>x.status).sort(),[201,409]);
+  const winner=close.findIndex(x=>x.status===201);
+  assert.deepEqual((await write(exec+'complete',closeBody,3,closeKeys[winner])).data,close[winner]!.data);
+  const completed=(await call(exec+'read'+qs,'GET',undefined,token)).data.execution;
+  assert.equal(completed.status,'COMPLETED');
+  assert.equal(completed.completion.outstandingReceivable,'2000');
+  assert.equal((await write(exec+'attempt',raceBody,paid.data.revision)).status,409);
+  assert.equal((await write(exec+'return',retBody,paid.data.revision)).status,409);
+  assert.equal((await write(exec+'collect',paymentBody,paid.data.revision)).status,409);
+  assert.equal((await write(exec+'handover',handBody,3)).status,409);
+  await assert.rejects(db.query(`UPDATE delivery_trip_completion SET reconciliation='{}'
+   WHERE installation_id=$1 AND branch_id=$2 AND trip_id=$3`,[t,b,tripId]),/immutable/i);
+  const laterBody={...body,orderId,amount:'2000',method:'BANK_TRANSFER'};
+  assert.equal((await call(exec+'settle','POST',laterBody,otherToken,
+   {'if-match':String(paid.data.revision),'idempotency-key':'deny-settle-'+randomUUID()})).status,403);
+  const laterKey='office-'+randomUUID();
+  const later=await write(exec+'settle',laterBody,completed.stops[0].revision,laterKey);
+  assert.equal(later.status,201,JSON.stringify(later.data));
+  assert.equal(later.data.remaining,'0');
+  assert.equal(later.data.collectionId,null,'office receipt does not reopen driver cash custody');
+  assert.deepEqual((await write(exec+'settle',laterBody,completed.stops[0].revision,laterKey)).data,later.data);
+  const afterOffice=(await call(exec+'read'+qs,'GET',undefined,token)).data.execution;
+  assert.equal(afterOffice.completion.outstandingReceivable,'2000','signed-off snapshot is immutable');
+  assert.equal(afterOffice.reconciliation.outstandingReceivable,'0','current AR reflects later canonical payment');
+  assert.equal(afterOffice.collections.length,1);
+  assert.equal((await write(vehiclePath,{...s,active:false},0)).status,200,
+   'closed partial delivery no longer permanently blocks the vehicle');
   // The committed receipt read is authoritative after a lost transport ACK.
   const recovery=await write(exec+"recovery",{action:"attempt",body:attemptBody},
    stop.revision,attemptKey);
   assert.equal(recovery.status,200,JSON.stringify(recovery.data));
   assert.equal(recovery.data.receipt.id,partial.data.id);
+  const deactivateEmployee=await write('/v1/delivery/employees/'+staff.data.employee.id+'/update',
+   {...s,fullName:'T5-D test driver',active:false},1);
+  assert.equal(deactivateEmployee.status,200,JSON.stringify(deactivateEmployee.data));
  }finally{
   if(app)await new Promise<void>(done=>app!.close(()=>done()));
   if(db)await db.end().catch(()=>undefined);

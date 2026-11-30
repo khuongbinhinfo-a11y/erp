@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'identity_client.dart';
 import 'erp_number_input.dart';
+import 'trip_execution_print.dart';
+import 'sales_print_web_stub.dart' if (dart.library.js_interop) 'sales_print_web.dart';
 
 /// Server contract accepts exactly three fractional digits, not Dart native
 /// microseconds. Truncate to millisecond precision before ISO formatting.
@@ -23,10 +25,20 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
  Map<String,dynamic>? execution;
  bool loading=true,busy=false,pending=false;String? error;
  int epoch=0;
+ bool get blocked=>busy||pending;
+ String message(ErpApiError e)=>switch(e.code){
+  'TRIP_ACCEPTANCE_REQUIRED'=>'Tài xế cần nhận chuyến trước khi xuất phát.',
+  'TRIP_RECONCILIATION_STALE'=>'Số liệu vừa thay đổi. Tải lại đối soát trước khi chốt.',
+  'TRIP_GOODS_UNSETTLED'=>'Còn hàng trên xe hoặc chứng từ kho chưa khớp.',
+  'TRIP_COD_UNSETTLED'=>'COD chưa bàn giao đủ; chưa thể chốt chuyến.',
+  'TRIP_ALREADY_COMPLETED'=>'Chuyến đã chốt. Kế toán dùng Thu tiếp để nhận tiền còn nợ.',
+  'RECEIVABLE_RECONCILIATION_REQUIRED'=>'Công nợ chưa khớp chứng từ; cần kiểm tra.',
+  _=>e.message};
  bool has(String permission,{bool warehouse=false})=>widget.session.grants.any((g)=>
   g.permission==permission&&g.branchId==widget.branchId&&
   (!warehouse||g.warehouseId==widget.warehouseId));
- bool get manager=>has('delivery.update')&&has('inventory.read',warehouse:true);
+ bool get reconciler=>has('delivery.reconcile')&&has('orders.read')&&has('inventory.read',warehouse:true);
+ bool get accountant=>has('finance.payments.record')&&has('orders.read')&&has('inventory.read',warehouse:true);
  // A permission alone does not mean this actor drives the selected trip.
  bool get driver=>execution?['assignedDriver']==true&&
   has('delivery.execute')&&has('inventory.read',warehouse:true);
@@ -64,7 +76,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   }
  }
  Future<void> _write(String action,Map<String,dynamic> payload,int revision)async{
-  if(busy)return;
+  if(busy||pending)return;
   setState((){busy=true;error=null;});
   try{
    await widget.client.deliveryExecutionWrite(widget.session,action,{
@@ -77,7 +89,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   }on ErpApiError catch(e){
    if(mounted)setState(()=>error=e.status==504||e.status==503?
     'Chưa rõ kết quả ghi nhận. Tải lại dữ liệu để đối chiếu rồi mới thử lại.':
-    e.message);
+    message(e));
   }catch(_){
    if(mounted)setState(()=>error=
     'Chưa có xác nhận từ máy chủ. Tải lại điểm giao trước khi thử lại.');
@@ -103,7 +115,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   }on ErpApiError catch(e){
    if(mounted)setState(()=>error=e.status==424?
     'Chưa xác minh được lần ghi trước. Giữ lệnh gốc và thử đối soát lại khi có mạng.':
-    e.message);
+    message(e));
   }catch(_){
    if(mounted)setState(()=>error=
     'Mất kết nối khi đối soát. Không tạo lệnh mới, lệnh cũ vẫn được giữ.');
@@ -122,7 +134,8 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
   return lines.map((x)=>Map<String,dynamic>.from(x as Map))
    .where((x){
     final s=x['onVehicleBase']?.toString()??'0';
-    return double.tryParse(s)!=null&&double.parse(s)>0;
+    return RegExp(r'^[0-9]+(?:\.[0-9]+)?$').hasMatch(s)&&
+     s.replaceAll(RegExp(r'[0.]'),'').isNotEmpty;
    }).toList();
  }
  Future<void> _attempt(Map<String,dynamic> stop)async{
@@ -186,7 +199,7 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
          if(date!=null)refresh(()=>next=DateTime(date.year,date.month,date.day,12));
         }),
        const SizedBox(height:12),
-       FilledButton(onPressed:busy?null:(){
+       FilledButton(onPressed:blocked?null:(){
         Navigator.of(sheetContext).pop(<String,dynamic>{
          'orderId':stop['orderId'],'result':result,
          if(result=='DELIVERED_PARTIAL')'lines':[
@@ -271,33 +284,69 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
         child:const Text('Ghi nhận thực thu')),
       ]))),
     ));
-   if(payload!=null)await _write('collect',payload,stop['revision'] as int);
+   if(payload!=null)await _write(execution?['status']=='COMPLETED'?'settle':'collect',
+    payload,stop['revision'] as int);
+ }
+ Future<void> _complete()async{
+  final token=execution?['reconciliationToken'];
+  if(token is! String||busy||pending)return;
+  final confirmed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+   title:const Text('Hoàn thành chuyến'),
+   content:const Text('Chốt đối soát hàng giao, hàng trả và COD. '
+    'Công nợ chưa thu vẫn giữ nguyên; kế toán có thể thu tiếp sau đó.'),
+   actions:[TextButton(onPressed:()=>Navigator.of(ctx).pop(false),child:const Text('Hủy')),
+    FilledButton(onPressed:()=>Navigator.of(ctx).pop(true),child:const Text('Hoàn thành'))]));
+  if(confirmed==true&&mounted)await _write('complete',{'reconciliationToken':token},
+   execution?['revision'] as int? ??0);
  }
  Future<void> _handover()async{
   final collections=(execution?['collections'] as List?)??[];
   final selected=<Map<String,dynamic>>[];
   for(final x in collections){
    final row=Map<String,dynamic>.from(x as Map);
-   final amount=int.tryParse(row['amount']?.toString()??'0')??0;
-   final handed=int.tryParse(row['handed']?.toString()??'0')??0;
+   final amount=BigInt.tryParse(row['amount']?.toString()??'0')??BigInt.zero;
+   final handed=BigInt.tryParse(row['handed']?.toString()??'0')??BigInt.zero;
    if(amount>handed)selected.add({'collectionId':row['id'],
-    'amount':(amount-handed).toString()});
+    'maximum':(amount-handed).toString(),'amount':'0'});
   }
   if(selected.isEmpty)return;
-  final confirmed=await showDialog<bool>(context:context,builder:(dialogContext)=>AlertDialog(
-   title:const Text('Bàn giao COD'),
-   content:Text('Xác nhận đã nhận ${selected.fold<int>(0,(s,x)=>s+
-    (int.tryParse(x['amount'] as String)??0))} đ tiền mặt từ tài xế?'),
-   actions:[
-    TextButton(onPressed:()=>Navigator.of(dialogContext).pop(false),child:const Text('Hủy')),
-    FilledButton(onPressed:()=>Navigator.of(dialogContext).pop(true),child:const Text('Đã thực nhận')),
-   ],
-  ));
-  if(confirmed==true)await _write('handover',{'collectionLines':selected},
+  String? invalid;
+  final confirmed=await showDialog<bool>(context:context,builder:(dialogContext)=>
+   StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+    title:const Text('Nhận bàn giao COD'),
+    content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+     const Text('Nhập đúng tiền mặt công ty thực nhận. Phần chưa nộp vẫn do tài xế giữ.'),
+     for(int i=0;i<selected.length;i++)Padding(padding:const EdgeInsets.only(top:12),
+      child:TextFormField(initialValue:'0',keyboardType:TextInputType.number,
+       inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
+       decoration:InputDecoration(isDense:true,labelText:'Phiếu thu ${i+1}',
+        helperText:'Chưa nộp: ${erpGroupedVndText(selected[i]['maximum'])}'),
+       onChanged:(v)=>selected[i]['amount']=erpNumberCanonical(v))),
+     if(invalid!=null)Text(invalid!,style:TextStyle(color:Theme.of(ctx).colorScheme.error))
+    ])),actions:[
+     TextButton(onPressed:()=>Navigator.of(ctx).pop(false),child:const Text('Hủy')),
+     FilledButton(onPressed:(){
+      var total=BigInt.zero;
+      for(final row in selected){
+       final v=BigInt.tryParse(row['amount'] as String);
+       if(v==null||v<BigInt.zero||v>BigInt.parse(row['maximum'] as String)){
+        refresh(()=>invalid='Số tiền không hợp lệ hoặc vượt tiền chưa nộp.');return;
+       }
+       total+=v;
+      }
+      if(total<=BigInt.zero){refresh(()=>invalid='Chưa nhập tiền thực nhận.');return;}
+      Navigator.of(ctx).pop(true);
+     },child:const Text('Xác nhận thực nhận')),
+    ])));
+  if(confirmed==true&&mounted)await _write('handover',{'collectionLines':[
+   for(final row in selected)if(BigInt.parse(row['amount'] as String)>BigInt.zero)
+    {'collectionId':row['collectionId'],'amount':row['amount']}]},
    execution?['revision'] as int? ??0);
  }
  @override Widget build(BuildContext context){
   final data=execution;
+  final reconciliation=data?['reconciliation'] as Map?;
+  final completed=data?['status']=='COMPLETED';
   return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
    const Divider(),
    Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,
@@ -316,17 +365,40 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
    if(loading)const Padding(padding:EdgeInsets.all(20),child:Center(child:CircularProgressIndicator())),
    if(!loading&&data!=null)...[
     Wrap(spacing:8,runSpacing:8,children:[
-     Text(data['status']=='DEPARTED'?'Đã xuất phát':'Chưa xuất phát'),
-     if(data['status']=='LOCKED'&&manager)
-      FilledButton.icon(key:const ValueKey('trip-depart'),onPressed:busy?null:()=>
+     Text(tripExecutionStatusLabel(data['status'])),
+     if(data['status']=='LOCKED'&&driver)
+      FilledButton.icon(key:const ValueKey('trip-accept'),onPressed:blocked?null:()=>
+       _write('accept',{},data['revision'] as int),icon:const Icon(Icons.assignment_turned_in_outlined),
+       label:const Text('Nhận chuyến')),
+     if(data['status']=='ACCEPTED'&&driver)
+      FilledButton.icon(key:const ValueKey('trip-depart'),onPressed:blocked?null:()=>
        _write('start',{},data['revision'] as int),
-       icon:const Icon(Icons.local_shipping_outlined),label:const Text('Xác nhận xuất phát')),
+       icon:const Icon(Icons.local_shipping_outlined),label:const Text('Xuất phát')),
      if(data['status']=='DEPARTED'&&collector)
       OutlinedButton.icon(key:const ValueKey('trip-cod-handover'),
-       onPressed:busy?null:_handover,icon:const Icon(Icons.payments_outlined),
+       onPressed:blocked?null:_handover,icon:const Icon(Icons.payments_outlined),
        label:const Text('Bàn giao COD')),
     ]),
-    if(data['status']=='DEPARTED')
+    if(reconciliation!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),
+     child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Wrap(spacing:12,runSpacing:6,children:[
+       Text('Hàng trên xe: ${reconciliation['remainingSourceCount']} dòng'),
+       Text('COD chưa nộp: ${erpGroupedVndText(reconciliation['cashOnHand'])}'),
+       Text('Công nợ còn: ${erpGroupedVndText(reconciliation['outstandingReceivable'])}'),
+      ]),
+      if(reconciliation['receivablesReconciled']==false)
+       const Text('Công nợ chưa khớp chứng từ; cần kiểm tra trước khi chốt chuyến.'),
+      Wrap(spacing:8,runSpacing:8,children:[
+       if(!completed&&data['status']=='DEPARTED'&&reconciler)
+        FilledButton.icon(key:const ValueKey('trip-complete'),
+         onPressed:blocked||reconciliation['canComplete']!=true?null:_complete,
+         icon:const Icon(Icons.task_alt),label:const Text('Hoàn thành chuyến')),
+       if(erpSalesWebPrintSupported)
+        OutlinedButton.icon(onPressed:blocked?null:()=>erpOpenSalesPrint(buildTripExecutionPrint(data)),
+         icon:const Icon(Icons.print_outlined),label:const Text('In đối soát')),
+      ]),
+     ])),
+    if(data['status']=='DEPARTED'||completed)
      for(final item in (data['stops'] as List? ?? []))
       Builder(builder:(context){
        final stop=Map<String,dynamic>.from(item as Map),left=available(stop);
@@ -347,22 +419,23 @@ class _TripExecutionPanelState extends State<TripExecutionPanel>{
             Padding(padding:const EdgeInsets.symmetric(vertical:3),
              child:Text('${(x as Map)['productName']}: xuất ${x['issuedBase']} · giao ${x['deliveredBase']} · trả ${x['returnedBase']} · trên xe ${x['onVehicleBase']} ${x['baseUnit']}',
               style:const TextStyle(fontSize:12))),
-           if(last!=null)Text('Lần giao gần nhất: ${last['result']}',
+           if(last!=null)Text('Lần giao gần nhất: ${deliveryAttemptStatusLabel(last['result'])}',
             style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),
            const SizedBox(height:8),
            Wrap(spacing:7,runSpacing:7,children:[
-            if(driver&&left.isNotEmpty)
-             FilledButton.icon(onPressed:busy?null:()=>_attempt(stop),
+            if(!completed&&driver&&left.isNotEmpty)
+             FilledButton.icon(onPressed:blocked?null:()=>_attempt(stop),
               icon:const Icon(Icons.fact_check_outlined),
               label:const Text('Xác nhận giao')),
-            if(warehouseStaff&&left.isNotEmpty)
-             OutlinedButton.icon(onPressed:busy?null:()=>_returnGoods(stop),
+            if(!completed&&warehouseStaff&&left.isNotEmpty)
+             OutlinedButton.icon(onPressed:blocked?null:()=>_returnGoods(stop),
               icon:const Icon(Icons.assignment_return_outlined),
               label:const Text('Nhập trả')),
-            if(driver&&(int.tryParse(stop['remaining']?.toString()??'0')??0)>0)
-             OutlinedButton.icon(onPressed:busy?null:()=>_collect(stop),
+            if(((completed&&accountant)||(!completed&&driver))&&
+             (BigInt.tryParse(stop['remaining']?.toString()??'0')??BigInt.zero)>BigInt.zero)
+             OutlinedButton.icon(onPressed:blocked?null:()=>_collect(stop),
               icon:const Icon(Icons.payments_outlined),
-              label:const Text('Thu COD')),
+              label:Text(completed?'Thu tiếp':'Thu COD')),
            ]),
           ]))]));
       }),

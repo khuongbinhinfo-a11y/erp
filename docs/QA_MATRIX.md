@@ -33,3 +33,18 @@ PASS chỉ dựa trên log thật; [Master Plan V4](MASTER_PLAN.md) là lộ tr�
 Repo phụ branch/PR → exact final head CI PASS và Codex sạch → owner cho phép merge → read-back → sync scope sang repo chính, so sánh blob/tree, ghi rõ repo chính hết quota và mapping CI, không giả PASS. Docs-only không deploy. Vercel deploy thủ công; backend/migration Codespace exact SHA/target khi owner giao. Auto OFF. Không dùng lịch sử direct-main làm gate hiện hành.
 Backup CI: postgres-fresh-schema chạy bash backend/scripts/ci-backup-restore.sh ephemeral và kiểm restore schema/history/count/triggers. Không thay cho encrypted backup thật + read-back + isolated restore/reconciliation + owner approval production.
 Báo ĐÃ XÁC MINH / CHƯA XÁC MINH / BỊ BÁC BỎ, link SHA/log/môi trường; phân biệt CI/smoke/UAT; không đóng issue nếu acceptance chưa đạt.
+
+## T5-D completion regression - 30/11/2026
+
+`delivery_execution.test.ts` covers assigned-driver acceptance/start without dispatcher rights,
+wrong-driver scope/read/write denial, real delivery/return/AR, partial COD handover, stale and unsettled close,
+concurrent completion, immutable facts, lost-ACK replay and office collection after closure.
+`delivery_execution_lifecycle.test.ts` covers exact canonical snapshot tokens.
+`t5d-0032-codespaces-migration.test.mjs` covers exact migration chain, schema/row/grant reconciliation,
+main-Codespaces identity, separate target approval and rejection inside CI.
+Flutter `trip_execution_lifecycle_test.dart` covers driver state transitions, disabled/cancelled close,
+HTML escaping and amounts above JavaScript safe integer precision.
+Required release/UAT: full/partial/failed/rescheduled on a real driver account, actual warehouse return,
+cash/bank/credit/collect-later, receiver handover, printable reconciliation, post-COMMIT network loss,
+two devices, account switch, Android and iPhone/Windows supported targets.
+All of these are requirements until linked real test/UAT logs establish PASS; CI does not establish UAT.

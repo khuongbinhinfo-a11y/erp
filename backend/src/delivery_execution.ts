@@ -1,3 +1,4 @@
+import {lockActiveExecution,requireDriverAcceptance,executionLifecycleRead} from "./delivery_execution_lifecycle.ts";
 import {randomUUID} from "node:crypto";
 import type {PoolClient} from "pg";
 import {DeliveryTripFault} from "./delivery_trip.ts";
@@ -83,8 +84,7 @@ async function ledgerBalance(db:PoolClient,c:MutationContext,s:Scope,stop:Stop){
  coalesce(sum(CASE WHEN kind='SALE' THEN amount ELSE 0 END),0)::text AS due,
  coalesce(-sum(CASE WHEN kind='PAYMENT' THEN amount ELSE 0 END),0)::text AS paid
  FROM customer_receivable_ledger WHERE installation_id=$1 AND branch_id=$2
- AND order_id=$3`,[c.installationId,c.payload&&typeof c.payload==="object"&&"branchId" in c.payload?
-  String((c.payload as {branchId:string}).branchId):"",stop.orderId]);
+ AND order_id=$3`,[c.installationId,s.branchId,stop.orderId]);
  return {due:BigInt(r.rows[0]?.due??"0"),paid:BigInt(r.rows[0]?.paid??"0")};
 }
 async function status(db:PoolClient,c:MutationContext,s:Scope,stop:Stop,
@@ -140,7 +140,8 @@ async function requireStop(db:PoolClient,c:MutationContext,s:Scope,orderId:strin
  requireRevision(c.expectedRevision,Number(locked.rows[0]!.revision));
  return st!;
 }
-async function requireDeparted(db:PoolClient,c:MutationContext,s:Scope){
+async function requireDeparted(db:PoolClient,c:MutationContext,s:Scope,allowCompleted=false){
+ await lockActiveExecution(db,c,s,allowCompleted);
  const tr=await trip(db,c,s);
  if(tr.status!=="LOCKED")error("TRIP_NOT_LOCKED");
  const dep=await db.query(`SELECT 1 FROM delivery_trip_departure
@@ -150,6 +151,7 @@ async function requireDeparted(db:PoolClient,c:MutationContext,s:Scope){
  return tr;
 }
 export async function executeStart(db:PoolClient,c:MutationContext,s:Scope){
+ await requireDriverAcceptance(db,c,s);
  const tr=await trip(db,c,s,true);
  requireRevision(c.expectedRevision,tr.revision);
  if(tr.status!=="LOCKED"||!tr.driverId||!tr.driverActive||!tr.driverEmployeeActive)
@@ -205,8 +207,10 @@ export async function executionRead(db:PoolClient,c:MutationContext,s:Scope){
  AND l.branch_id=c.branch_id AND l.collection_id=c.id
  WHERE c.installation_id=$1 AND c.branch_id=$2 AND c.trip_id=$3
  GROUP BY c.id,c.order_id,c.amount,c.collected_at,p.method ORDER BY c.collected_at,c.id`,[c.installationId,s.branchId,s.tripId]);
- return {tripId:s.tripId,tripNo:tr.tripNo,revision:tr.revision,
-  status:departure.rowCount?"DEPARTED":tr.status,driverId:tr.driverId,
+ const lifecycle=await executionLifecycleRead(db,c,s);
+ return {tripId:s.tripId,tripNo:tr.tripNo,revision:tr.revision,...lifecycle,
+  status:lifecycle.completedAt?"COMPLETED":departure.rowCount?"DEPARTED":
+   lifecycle.acceptedAt?"ACCEPTED":tr.status,driverId:tr.driverId,
   assignedDriver:tr.driverUserId===c.actorId&&tr.driverActive&&tr.driverEmployeeActive,
   stops:out,collections:money.rows};
 }
@@ -334,9 +338,14 @@ export async function executeReturn(db:PoolClient,c:MutationContext,s:Scope,
  return {status:201,body:{id:retId,orderId,...snap,returnedLines:input}};
 }
 export async function executeCollect(db:PoolClient,c:MutationContext,s:Scope,
- orderId:string,amountText:string,method:"CASH"|"BANK_TRANSFER"){
- const tr=await requireDeparted(db,c,s);
- if(!tr.driverActive||!tr.driverEmployeeActive||tr.driverUserId!==c.actorId)
+ orderId:string,amountText:string,method:"CASH"|"BANK_TRANSFER",office=false){
+ const tr=await requireDeparted(db,c,s,office);
+ if(office){
+  const done=await db.query(`SELECT 1 FROM delivery_trip_completion
+   WHERE installation_id=$1 AND branch_id=$2 AND trip_id=$3`,[c.installationId,s.branchId,s.tripId]);
+  if(!done.rowCount)error("TRIP_COMPLETION_REQUIRED");
+ }
+ if(!office&&(!tr.driverActive||!tr.driverEmployeeActive||tr.driverUserId!==c.actorId))
   error("DRIVER_ACCOUNT_NOT_ASSIGNED",403);
  const stop=await requireStop(db,c,s,orderId);
  const sources=await issueRows(db,c,s,stop);
@@ -382,7 +391,7 @@ export async function executeCollect(db:PoolClient,c:MutationContext,s:Scope,
    (installation_id,branch_id,customer_id,order_id,kind,source_id,amount,actor_id,request_id)
    VALUES($1,$2,$3,$4,'PAYMENT',$5,-$6::numeric,$7,$8)`,
    [c.installationId,s.branchId,stop.customerId,orderId,receiptId,amountText,c.actorId,c.requestId]);
-  if(method==="CASH"){
+  if(method==="CASH"&&!office){
    const coll=await db.query<{id:string}>(`INSERT INTO delivery_cod_collection
    (installation_id,branch_id,trip_id,order_id,receipt_id,driver_id,amount,actor_id,request_id)
    VALUES($1,$2,$3,$4,$5,$6,$7::numeric,$8,$9) RETURNING id`,
@@ -405,7 +414,7 @@ export async function executeHandover(db:PoolClient,c:MutationContext,s:Scope,
  VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
  [c.installationId,s.branchId,id,s.tripId,tr.driverId,c.actorId,c.actorId,c.requestId]);
  let sum=0n;
- for(const item of input){
+ for(const item of [...input].sort((a,b)=>a.collectionId.localeCompare(b.collectionId))){
   if(seen.has(item.collectionId)||!/^[0-9]+$/.test(item.amount)||BigInt(item.amount)<=0n)
    error("COD_HANDOVER_INVALID",400);
   seen.add(item.collectionId);sum+=BigInt(item.amount);

@@ -102,6 +102,9 @@ const Map<String, String> _permissionNames = {
   'finance.receivables.read': 'Xem công nợ khách hàng',
   'finance.payments.record': 'Ghi nhận thanh toán',
   'delivery.read': 'Xem giao hàng',
+  'delivery.reconcile': 'Đối soát và hoàn thành chuyến',
+  'delivery.execute': 'Thực hiện chuyến được phân',
+  'delivery.cod.handover': 'Nhận bàn giao COD',
   'delivery.update': 'Cập nhật giao hàng',
 };
 

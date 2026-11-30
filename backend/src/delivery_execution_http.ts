@@ -1,3 +1,4 @@
+import {executeAccept,executeComplete} from "./delivery_execution_lifecycle.ts";
 import type {IncomingMessage,ServerResponse} from "node:http";
 import type {PoolClient} from "pg";
 import type {IdentityOptions} from "./identity_http.ts";
@@ -9,10 +10,10 @@ import {executeStart,executionRead,executeAttempt,executeReturn,executeCollect,e
 import type {AttemptInput} from "./delivery_attempt_contract.ts";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Scope={branchId:string;warehouseId:string;tripId:string};
-type Action="start"|"attempt"|"return"|"collect"|"handover";
+type Action="accept"|"start"|"attempt"|"return"|"collect"|"handover"|"complete"|"settle";
 type Body=Scope&{orderId?:string;result?:AttemptInput["result"];reasonCode?:string;rescheduledFor?:string;
  lines?:{dispatchId:string;sourceLine:number;deliveredBase?:string;quantityBase?:string}[];
- reason?:string;amount?:string;method?:string;collectionLines?:{collectionId:string;amount:string}[]};
+ reconciliationToken?:string;reason?:string;amount?:string;method?:string;collectionLines?:{collectionId:string;amount:string}[]};
 const err=(code:string,status=400):never=>{throw new DeliveryTripFault(status,code);};
 function id(v:unknown):string{if(typeof v!=="string"||!UUID.test(v))err("INVALID_ID");return v as string;}
 function obj(v:unknown):Record<string,unknown>{
@@ -27,7 +28,12 @@ function scope(raw:Record<string,unknown>):Scope{
 }
 function parsed(action:Action,raw:Record<string,unknown>):Body{
  const s=scope(raw);
- if(action==="start"){fields(raw,["branchId","warehouseId","tripId"]);return s;}
+ if(action==="accept"||action==="start"){fields(raw,["branchId","warehouseId","tripId"]);return s;}
+ if(action==="complete"){
+  fields(raw,["branchId","warehouseId","tripId","reconciliationToken"]);
+  if(typeof raw.reconciliationToken!=="string"||!/^[0-9a-f]{64}$/.test(raw.reconciliationToken))err("TRIP_RECONCILIATION_REQUIRED");
+  return {...s,reconciliationToken:raw.reconciliationToken as string};
+ }
  if(action==="handover"){
   fields(raw,["branchId","warehouseId","tripId","collectionLines"]);
   if(!Array.isArray(raw.collectionLines)||raw.collectionLines.length<1||raw.collectionLines.length>200)err("COD_HANDOVER_INVALID");
@@ -39,7 +45,7 @@ function parsed(action:Action,raw:Record<string,unknown>):Body{
   return {...s,collectionLines};
  }
  const orderId=id(raw.orderId);
- if(action==="collect"){
+ if(action==="collect"||action==="settle"){
   fields(raw,["branchId","warehouseId","tripId","orderId","amount","method"]);
   if(typeof raw.amount!=="string"||!/^(0|[1-9][0-9]{0,15})$/.test(raw.amount))err("INVALID_PAYMENT_AMOUNT");
   if(raw.method!=="CASH"&&raw.method!=="BANK_TRANSFER")err("INVALID_PAYMENT_METHOD");
@@ -95,7 +101,8 @@ function fault(res:ServerResponse,status:number,code:string,rid:string,cors?:str
  send(res,status,{error:{code},requestId:rid},rid,cors);
 }
 async function permitted(db:PoolClient,t:string,actor:string,s:Scope,action:Action|"read"){
- const required=action==="start"?["delivery.update","orders.read"]:
+ const required=action==="settle"?["finance.payments.record","orders.read"]:
+  action==="complete"?["delivery.reconcile","orders.read"]:
   action==="return"?["delivery.update","orders.read"]:
   action==="handover"?["delivery.cod.handover","finance.payments.record"]:
   action==="read"?[]:["delivery.execute"];
@@ -104,8 +111,8 @@ async function permitted(db:PoolClient,t:string,actor:string,s:Scope,action:Acti
  if(!await hasPermission(db,{installationId:t,actorId:actor,
   permission:action==="return"?"inventory.post":"inventory.read",
   branchId:s.branchId,warehouseId:s.warehouseId}))return false;
- if(action==="read"){
-  if(await hasPermission(db,{installationId:t,actorId:actor,
+ if(action==="read"||["accept","start","attempt","collect"].includes(action)){
+  if(action==="read"&&await hasPermission(db,{installationId:t,actorId:actor,
    permission:"delivery.read",branchId:s.branchId})&&
    await hasPermission(db,{installationId:t,actorId:actor,
    permission:"orders.read",branchId:s.branchId}))return true;
@@ -132,7 +139,7 @@ export async function handleDeliveryExecutionHttp(req:IncomingMessage,res:Server
  try{
   if(!await ready())err("BACKEND_NOT_READY",503);
   const exists=await pool.query<{ok:boolean}>(`SELECT EXISTS(SELECT 1 FROM schema_migrations
-   WHERE version='0030_t5d_trip_execution.sql') AS ok`);
+   WHERE version='0032_t5d_execution_lifecycle.sql') AS ok`);
   if(!exists.rows[0]?.ok)err("T5D_MIGRATION_REQUIRED",503);
   const bearer=typeof req.headers.authorization==="string"
    ?/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization)?.[1]:undefined;
@@ -178,7 +185,11 @@ export async function handleDeliveryExecutionHttp(req:IncomingMessage,res:Server
       !await hasPermission(x,{installationId:t,actorId:actor!,
       permission:"inventory.read",branchId,warehouseId}))err("FORBIDDEN",403);
     const rows=await x.query(`SELECT t.id,t.trip_no AS "tripNo",
-      t.planned_date::text AS "plannedDate",t.status,
+      t.planned_date::text AS "plannedDate",
+      CASE WHEN EXISTS(SELECT 1 FROM delivery_trip_completion f WHERE f.installation_id=t.installation_id AND f.branch_id=t.branch_id AND f.trip_id=t.id) THEN 'COMPLETED'
+       WHEN EXISTS(SELECT 1 FROM delivery_trip_departure d WHERE d.installation_id=t.installation_id AND d.branch_id=t.branch_id AND d.trip_id=t.id) THEN 'DEPARTED'
+       WHEN EXISTS(SELECT 1 FROM delivery_trip_acceptance a WHERE a.installation_id=t.installation_id AND a.branch_id=t.branch_id AND a.trip_id=t.id) THEN 'ACCEPTED'
+       ELSE t.status END AS status,
       count(st.order_id)::integer AS "stopCount"
       FROM delivery_trip t JOIN delivery_driver d ON d.installation_id=t.installation_id
        AND d.branch_id=t.branch_id AND d.id=t.driver_id
@@ -201,36 +212,41 @@ export async function handleDeliveryExecutionHttp(req:IncomingMessage,res:Server
     tripId:url.searchParams.get("tripId")});
    const x=await pool.connect();
    try{
+    await x.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     if(!await permitted(x,t,actor!,s,"read"))err("FORBIDDEN",403);
     const m={installationId:t,actorId:actor!,requestId:rid,expectedRevision:0,
      idempotencyKey:"read",action:"delivery.execution.read",payload:s};
-    send(res,200,{execution:await executionRead(x,m,s),requestId:rid},rid,cors);
-   }finally{x.release();}
+    const execution=await executionRead(x,m,s);
+    await x.query("COMMIT");
+    send(res,200,{execution,requestId:rid},rid,cors);
+   }catch(e){await x.query("ROLLBACK");throw e;}finally{x.release();}
    return;
   }
   if(req.method!=="POST")err("NOT_FOUND",404);
   if(url.pathname==="/v1/delivery/execution/recovery"){
    const raw=await readBody(req);fields(raw,["action","body"]);
-   if(!["start","attempt","return","collect","handover"].includes(String(raw.action)))err("INVALID_ACTION");
+   if(!["accept","start","attempt","return","collect","handover","complete","settle"].includes(String(raw.action)))err("INVALID_ACTION");
    const action=raw.action as Action,payload=parsed(action,obj(raw.body));
    const m=context(req,t,actor!,rid,"delivery.execution."+action,payload);
    const receipt=await readCommittedMutation(pool,m,db=>permitted(db,t,actor!,payload,action));
    send(res,200,{receipt:receipt?.body??null,requestId:rid},rid,cors);return;
   }
-  const parts=/^\/v1\/delivery\/execution\/(start|attempt|return|collect|handover)$/.exec(url.pathname);
+  const parts=/^\/v1\/delivery\/execution\/(accept|start|attempt|return|collect|handover|complete|settle)$/.exec(url.pathname);
   if(!parts)err("NOT_FOUND",404);
   const action=parts![1] as Action,payload=parsed(action,await readBody(req));
   const m=context(req,t,actor!,rid,"delivery.execution."+action,payload);
   const out=await executeMutation(pool,m,{
    authorize:db=>permitted(db,t,actor!,payload,action),
-   execute:(db,ctx)=>action==="start"?executeStart(db,ctx,payload):
+   execute:(db,ctx)=>action==="accept"?executeAccept(db,ctx,payload):
+    action==="complete"?executeComplete(db,ctx,payload,payload.reconciliationToken!):
+    action==="start"?executeStart(db,ctx,payload):
     action==="attempt"?executeAttempt(db,ctx,payload,payload.orderId!,{
      result:payload.result!,reasonCode:payload.reasonCode,rescheduledFor:payload.rescheduledFor,
      lines:payload.lines as AttemptInput["lines"]|undefined
     }):action==="return"?executeReturn(db,ctx,payload,payload.orderId!,payload.reason!,
       payload.lines as {dispatchId:string;sourceLine:number;quantityBase:string}[]):
-     action==="collect"?executeCollect(db,ctx,payload,payload.orderId!,payload.amount!,
-      payload.method as "CASH"|"BANK_TRANSFER"):
+     (action==="collect"||action==="settle")?executeCollect(db,ctx,payload,payload.orderId!,payload.amount!,
+      payload.method as "CASH"|"BANK_TRANSFER",action==="settle"):
      executeHandover(db,ctx,payload,payload.collectionLines!),
   });
   send(res,out.status,out.body,rid,cors);
