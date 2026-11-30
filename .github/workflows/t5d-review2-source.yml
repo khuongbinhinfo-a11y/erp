@@ -1,0 +1,48 @@
+name: T5-D reviewed source objects
+on:
+  push:
+    branches: [agent/t5-d-review-transfer]
+    paths: [.github/workflows/t5d-review2-source.yml]
+permissions:
+  contents: write
+jobs:
+  blobs:
+    if: github.repository == 'khuongbinhinfo-a11y/erp' && github.ref == 'refs/heads/agent/t5-d-review-transfer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0690197ed42a71ca3ffed5035a03f65deeaf1bc9
+          persist-credentials: false
+      - name: Verify and store exact source blobs without moving refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import ast,base64,hashlib,lzma,pathlib,subprocess,json,re
+          response=subprocess.check_output(['gh','api','repos/khuongbinhinfo-a11y/erp/contents/.github/workflows/t5d-review2-blobs.yml?ref=93895db6b178d5255c19a677b600a2204703c55d'],text=True)
+          script=base64.b64decode(json.loads(response)['content']).decode()
+          payload=ast.literal_eval(next(line.strip().split('=',1)[1] for line in script.splitlines() if line.strip().startswith('payload=')))
+          raw=lzma.decompress(base64.b64decode(payload,validate=True))
+          assert hashlib.sha256(raw).hexdigest()=='e963e5e1e5b30210363f7a9223dfabab97a48d5b778413f8aeb280b221291f1d'
+          start=raw.index(b'--- a/apps/flutter/test/trip_execution_lifecycle_test.dart\n')
+          end=raw.index(b'--- /dev/null\n',start)
+          pathlib.Path('/tmp/review.patch').write_bytes(raw[:start]+raw[end:])
+          subprocess.run(['git','apply','--check','--unidiff-zero','/tmp/review.patch'],check=True)
+          subprocess.run(['git','apply','--unidiff-zero','/tmp/review.patch'],check=True)
+          p=pathlib.Path('apps/flutter/test/trip_execution_lifecycle_test.dart')
+          p.write_text(re.sub('\x1e([a-f0-9]{2})',lambda m:chr(int('1e'+m[1],16)),p.read_text()))
+          subprocess.run(['git','diff','--check'],check=True)
+          manifest={
+           'backend/src/delivery_execution.test.ts':'7f012774bef82fbb142208a7ff05b48ac538d5ee',
+           'apps/flutter/lib/ui/sales_workspace.dart':'4652c73504a30a18975cd7af40c0d82f53cbae22',
+           'apps/flutter/test/trip_execution_lifecycle_test.dart':'ff787eb879d44a7e514351f2f00ecc8ea7b1b4f9',
+           'apps/flutter/test/sales_trip_payment_entry_test.dart':'e125007c3dd9d60d4dc20aba99cd77d78eab3692'}
+          for path,sha in manifest.items():
+           assert subprocess.check_output(['git','hash-object',path],text=True).strip()==sha
+           body=json.dumps({'encoding':'base64','content':base64.b64encode(pathlib.Path(path).read_bytes()).decode()})
+           result=subprocess.run(['gh','api','--method','POST','repos/khuongbinhinfo-a11y/erp/git/blobs','--input','-','--jq','.sha'],input=body,text=True,capture_output=True,check=True)
+           assert result.stdout.strip()==sha
+           print('ERP_T5D_REVIEW_BLOB',path,sha)
+          PY
