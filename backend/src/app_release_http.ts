@@ -17,22 +17,22 @@ type Release={
 type Config={r2:R2Config|null;readOrigin:string|null;signer:string;ticketKey:string};
 const RELEASE_READ_ORIGIN="https://erp-android-download.gustavjung24.workers.dev";
 const PINNED_SIGNER="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
-// Immutable signed v10 is visible for controlled real-device UAT to the
-// authenticated installation PRIMARY_OWNER only. Global latest.json stays at v9.
-// Remove this canary when v10 is promoted through the protected publisher.
-const OWNER_UAT_V10:Release={
-  schema:1,versionCode:10,versionName:"0.10.0",packageName:ERP_ANDROID_PACKAGE,
-  sha256:"3d2534aeaeaa7039301d4765fc9f7200046522d2ce5e7ffe8b9b6c13578bfc25",
-  signerSha256:PINNED_SIGNER,size:66507422,objectKey:"releases/10/erp-10.apk",
-  sourceSha:"849004502a026243c5570373b91c9f9881abba87",
-  releasedAt:"2026-11-29T15:13:27.483Z",
-  notes:"ERP Android 0.10.0 — nghiệm thu cập nhật trong ứng dụng",
+// Exact signed T5-D v11 from run 46377081383; immutable R2 full readback verified.
+// Pre-promotion device UAT uses the existing authenticated PRIMARY_OWNER route.
+// At global version >= 11 the same published release is served to every valid user.
+const OWNER_UAT_V11:Release={
+  schema:1,versionCode:11,versionName:"0.11.0",packageName:ERP_ANDROID_PACKAGE,
+  sha256:"6da0163c32a4003fed8628a8747813c952e5b5635d9a6e37d5d65a72caa8e4f4",
+  signerSha256:PINNED_SIGNER,size:66523826,objectKey:"releases/11/erp-11.apk",
+  sourceSha:"5ea80f482613c9a1030a4e5da576e83844826c20",
+  releasedAt:"2026-11-30T07:58:11Z",
+  notes:"ERP Android 0.11.0 — hoàn thiện thực thi chuyến giao hàng T5-D",
 };
 export function selectOwnerAndroidUatRelease(current:Release|null,isPrimaryOwner:boolean):Release|null{
-  if(!isPrimaryOwner||!current||current.versionCode!==9||
+  if(!isPrimaryOwner||!current||![9,10].includes(current.versionCode)||
      current.packageName!==ERP_ANDROID_PACKAGE||current.signerSha256!==PINNED_SIGNER)
     return current;
-  return OWNER_UAT_V10;
+  return OWNER_UAT_V11;
 }
 function releaseRead(config:Config,method:"GET"|"HEAD",key:string):string{
   // Even the read-only Worker fallback is restricted to immutable release keys.
@@ -138,7 +138,7 @@ export async function handleAppReleaseHttp(req:IncomingMessage,res:ServerRespons
       if(!actor)throw new Fault(401,"AUTH_DENIED");
       const grants=await userAccess(db,opts.installationId,actor.actorId);
       if(!grants.length)throw new Fault(403,"FORBIDDEN");
-      // Only PRIMARY_OWNER can exercise v10 before release activation.
+      // Only PRIMARY_OWNER can exercise the candidate before release activation.
       // This read-only role check is repeated for latest, ticket and every download range.
       const role=await db.query(
         `SELECT 1 FROM user_role ur JOIN app_role ar
