@@ -13,6 +13,8 @@ import 'erp_tokens.dart';
 import 'identity_client.dart';
 import 'sales_workspace.dart' show erpRetailStepQuantity;
 import 'pos_product_photo_cache.dart';
+import 'pos_catalog_facts.dart';
+import 'pos_keyboard_actions.dart';
 
 /// POS is a separate task surface, not a cosmetic mode of the distribution
 /// order editor. Only an acknowledged, atomic server POS checkout can
@@ -75,10 +77,24 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   Future<void> _scanTail=Future<void>.value();
   int _scanCount=0;
   bool _paymentDialogOpen=false;
+  int _factsRevision=0;
+  bool _refreshingFacts=false;
+  bool get _canRefreshFacts=>_canConfigure&&_register!=null&&_hasSalesGrant&&
+    !_preparingWalkIn&&!_refreshingFacts;
+  Future<void> _refreshFacts()async{
+    if(!_canRefreshFacts)return;
+    final generation=_generation;
+    setState((){_refreshingFacts=true;++_factsRevision;});
+    try{
+      await Future.wait([_quote(),_loadPosState(generation)]);
+    }finally{
+      if(mounted&&generation==_generation)setState(()=>_refreshingFacts=false);
+    }
+  }
   void _resetFastInput(){
     _debounce?.cancel();_quoteDebounce?.cancel();
     _scanTail=Future<void>.value();_scanCount=0;
-    _paymentDialogOpen=false;_searching=false;_quoting=false;
+    _paymentDialogOpen=false;_searching=false;_quoting=false;_refreshingFacts=false;
   }
   Future<void> _pendingWrite=Future<void>.value();
   RetailCartRegister? _register;
@@ -102,13 +118,13 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   String? _posError;
   String _nonce()=>DateTime.now().microsecondsSinceEpoch.toString()+'-'+
     Random.secure().nextInt(0x7fffffff).toRadixString(16);
-  bool get _canEditCart=>!_loading&&!_busyAction&&!_paymentDialogOpen&&
+  bool get _canEditCart=>!_loading&&!_busyAction&&!_paymentDialogOpen&&!_refreshingFacts&&
     _register!=null&&!_localBlocked&&
     _pendingCheckout==null&&_branch!=null&&_warehouse!=null&&_hasSalesGrant;
-  bool get _canConfigure=>!_loading&&!_busyAction&&!_paymentDialogOpen&&
+  bool get _canConfigure=>!_loading&&!_busyAction&&!_paymentDialogOpen&&!_refreshingFacts&&
     !_localBlocked&&_savingCount==0&&
     _pendingCheckout==null&&_scanCount==0;
-  bool get _canSettle=>!_loading&&_register!=null&&!_localBlocked&&_savingCount==0&&
+  bool get _canSettle=>!_loading&&_register!=null&&!_localBlocked&&_savingCount==0&&!_refreshingFacts&&
     !_preparingWalkIn&&_hasSalesGrant&&_scanCount==0&&_lines.isNotEmpty&&_total!=null&&_priceList!=null&&
     _walkIn!=null&&!_quoting&&_priced.length==_lines.length&&
     _shift!=null&&!_busyAction&&_pendingCheckout==null;
@@ -221,6 +237,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     _quoteDebounce?.cancel();_debounce?.cancel();
     ++_quoteVersion;++_searchVersion;++_customerChoiceVersion;
     setState((){
+      ++_factsRevision;
       _register=register;_localBlocked=false;_lines=restored;
       _walkIn=draft['customerId'] as String?;_priceList=draft['priceListId'] as String?;
       _pendingCheckout=register.pending;
@@ -719,7 +736,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         'branchId':branch,'warehouseId':warehouse,'shiftId':shift['id'],
         'checkoutId':receipt['id'],'refundMethod':method,
       },key:'pos-return-'+_nonce());
-      if(mounted){setState(()=>_lastReceipt=null);
+      if(mounted){setState((){_lastReceipt=null;++_factsRevision;});
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
           'Đã hoàn hàng và ghi nhận hoàn '+erpVndText(result['amount']))));
         await _loadPosState(_generation);
@@ -938,12 +955,10 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         :LayoutBuilder(builder:(context,size)=>GridView.builder(
           key:const ValueKey('pos-products-grid'),
           gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent:224,mainAxisExtent:256,crossAxisSpacing:10,mainAxisSpacing:10),
+            maxCrossAxisExtent:224,mainAxisExtent:288,crossAxisSpacing:10,mainAxisSpacing:10),
           itemCount:rows.length,
           itemBuilder:(context,i){
             final item=rows[i];
-            final index=_lines.indexWhere((line)=>line.id==item['id']);
-            final quoted=index>=0&&index<_priced.length?_priced[index]:null;
 
             return Material(color:palette.surface,clipBehavior:Clip.antiAlias,
               shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(9),
@@ -986,10 +1001,8 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                       style:TextStyle(color:palette.muted,fontSize:11)),
                     const SizedBox(height:6),
                     Row(children:[
-                      Expanded(child:Text(quoted==null?'Giá tra khi thêm':erpVndText(quoted['unitPrice']),
-                        maxLines:1,overflow:TextOverflow.ellipsis,
-                        style:TextStyle(color:quoted==null?palette.muted:palette.primary,
-                          fontWeight:FontWeight.w700,fontSize:12))),
+                      Expanded(child:PosSkuFacts(
+                        skuId:item['id']?.toString()??'',productId:item['productId']?.toString()??'')),
                       Icon(Icons.add_circle,color:palette.primary,size:23),
                     ]),
                   ]))),
@@ -1001,13 +1014,16 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
           itemCount:rows.length,itemBuilder:(context,i){
             final item=rows[i];
             return ListTile(key:ValueKey('pos-result-'+item['id'].toString()),
-              dense:true,visualDensity:VisualDensity.compact,
+              dense:true,visualDensity:VisualDensity.compact,isThreeLine:true,
               leading:const Icon(Icons.add_circle_outline),
               title:Text(item['productName']?.toString()??item['name']?.toString()??'Sản phẩm',
                 maxLines:1,overflow:TextOverflow.ellipsis),
-              subtitle:Text([item['code'],item['unitCode'],item['barcode']]
-                .where((v)=>v!=null&&v.toString().isNotEmpty).join(' · '),
-                maxLines:1,overflow:TextOverflow.ellipsis),
+              subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+                Text([item['code'],item['unitCode'],item['barcode']]
+                  .where((v)=>v!=null&&v.toString().isNotEmpty).join(' · '),
+                  maxLines:1,overflow:TextOverflow.ellipsis),
+                PosSkuFacts(skuId:item['id']?.toString()??'',productId:item['productId']?.toString()??''),
+              ]),
               onTap:_canEditCart?()=>_editCart(item):null);
           })),
         if(_loading)const LinearProgressIndicator(),
@@ -1039,7 +1055,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
               if(value&&!selected)unawaited(_switchBasket(id:id));
             }:null));
         }).toList()))),
-      IconButton(key:const ValueKey('pos-basket-new'),tooltip:'Giỏ mới',
+      IconButton(key:const ValueKey('pos-basket-new'),tooltip:'Giỏ mới (F4)',
         onPressed:_canSwitchBasket&&rows.length<RetailCartRegister.maxBaskets
           ?()=>unawaited(_switchBasket(add:true)):null,
         icon:const Icon(Icons.add_circle_outline)),
@@ -1158,7 +1174,17 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
       final keyboardOpen=MediaQuery.viewInsetsOf(context).bottom>0;
       final status=_branch==null?'Chọn chi nhánh':
         _warehouses.where((x)=>x['id']==_warehouse).firstOrNull?['name']?.toString()??'Chọn kho';
-      return SafeArea(top:true,child:Padding(
+      return PosFactsScope(client:widget.client,session:widget.session,
+        branch:_branch,warehouse:_warehouse,customer:_walkIn,priceList:_priceList,
+        basket:_activeBasket,revision:_factsRevision,
+        child:PosKeyboardActions(
+          onSearch:_canEditCart?(){if(_canEditCart)_searchFocus.requestFocus();}:null,
+          onNewBasket:_canSwitchBasket&&(_register?.baskets.length??0)<RetailCartRegister.maxBaskets
+            ?()=>unawaited(_switchBasket(add:true)):null,
+          onRefresh:_canRefreshFacts?()=>unawaited(_refreshFacts()):null,
+          onCheckout:!keyboardOpen&&_canSettle&&!_paymentDialogOpen
+            ?()=>unawaited(_checkoutDialog()):null,
+          child:SafeArea(top:true,child:Padding(
         key:const ValueKey('erp-pos-workspace'),
         padding:EdgeInsets.symmetric(horizontal:wide?16:12,vertical:wide?12:8),
         child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -1176,10 +1202,16 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
           if(widget.onOpenTab!=null&&wide)TextButton.icon(
             key:const ValueKey('pos-open-tab'),onPressed:widget.onOpenTab,
             icon:const Icon(Icons.open_in_new,size:18),label:const Text('Mở quầy bán')),
+          IconButton(key:const ValueKey('pos-refresh-facts'),tooltip:'Làm mới giá, tồn và ca bán (F6)',
+            onPressed:_canRefreshFacts?()=>unawaited(_refreshFacts()):null,
+            icon:const Icon(Icons.refresh)),
           IconButton(key:const ValueKey('pos-settings'),tooltip:'Chọn chi nhánh, kho, bảng giá',
             onPressed:()=>setState(()=>_configOpen=!_configOpen),
             icon:Icon(_configOpen?Icons.expand_less:Icons.tune)),
         ]),
+        if(wide)Text('F2 Tìm hàng · F4 Giỏ mới · F6 Làm mới · F8 Thanh toán',
+          key:const ValueKey('pos-keyboard-help'),maxLines:2,
+          style:TextStyle(color:palette.muted,fontSize:11)),
 
         if(!keyboardOpen)Padding(padding:const EdgeInsets.only(top:5),child:Wrap(
           crossAxisAlignment:WrapCrossAlignment.center,spacing:8,runSpacing:4,children:[
@@ -1254,7 +1286,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                 Expanded(child:_basketPanel(palette,keyboardOpen)),
               ])),
         ]),
-      ));
+      ))));
     });
   }
 
