@@ -50,7 +50,7 @@ test('future protected v11 activation is accepted only with exact artifact metad
 });
 test('v11 change does not allow arbitrary objects, writes, query injection or older-release breakage',async()=>{
  const storage=env();
- for(const path of ['/releases/12/erp-12.apk','/releases/11/erp-11.apk?x=1','/private'])
+ for(const path of ['/releases/13/erp-13.apk','/releases/11/erp-11.apk?x=1','/private'])
   assert.equal((await call(path,storage)).status,404);
  for(const method of ['PUT','POST','DELETE'])
   assert.equal((await call('/releases/latest.json',storage,{method})).status,404);
