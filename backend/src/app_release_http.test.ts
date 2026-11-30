@@ -60,7 +60,7 @@ test("Compute deployment has no mandatory Android release secret bindings before
   assert.equal(releaseConfig({}),null);
 });
 
-test("T5-D v11 canary uses actual signed bytes; published updates remain available to non-owner users",()=>{
+test("ORDER-UX v12 canary uses actual signed bytes; published updates remain available to non-owner users",()=>{
   const erpSigner="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
   const active9={schema:1 as const,versionCode:9,versionName:"0.9.0",
     packageName:ERP_ANDROID_PACKAGE,signerSha256:erpSigner,
@@ -71,7 +71,7 @@ test("T5-D v11 canary uses actual signed bytes; published updates remain availab
   assert.ok(validateRelease(active9,erpSigner));
   assert.strictEqual(selectOwnerAndroidUatRelease(active9,false),active9);
   assert.equal(selectOwnerAndroidUatRelease(null,true),null);
-  for(const code of [1,8,11,12]){
+  for(const code of [1,8,12,13]){
     const current={...active9,versionCode:code};
     assert.strictEqual(selectOwnerAndroidUatRelease(current,true),current);
     assert.strictEqual(selectOwnerAndroidUatRelease(current,false),current);
@@ -81,16 +81,20 @@ test("T5-D v11 canary uses actual signed bytes; published updates remain availab
     assert.strictEqual(selectOwnerAndroidUatRelease(wrong,true),wrong);
   }
   const uat=selectOwnerAndroidUatRelease(active9,true)!;
-  assert.equal(uat.versionCode,11);
-  assert.equal(uat.versionName,"0.11.0");
-  assert.equal(uat.objectKey,"releases/11/erp-11.apk");
+  assert.equal(uat.versionCode,12);
+  assert.equal(uat.versionName,"0.12.0");
+  assert.equal(uat.objectKey,"releases/12/erp-12.apk");
   assert.equal(uat.size,66523826);
-  assert.equal(uat.sha256,"6da0163c32a4003fed8628a8747813c952e5b5635d9a6e37d5d65a72caa8e4f4");
+  assert.equal(uat.sha256,"240fcc5adfe40d4caac50cfeaf1e78b308847785cc10e246d0f73a7c5f7957c7");
   assert.equal(uat.signerSha256,erpSigner);
-  assert.equal(uat.sourceSha,"5ea80f482613c9a1030a4e5da576e83844826c20");
+  assert.equal(uat.sourceSha,"c96bf9a24a4ddb381a0a8cfd348f40df0e995f04");
   assert.ok(validateRelease(uat,erpSigner));
-  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,versionCode:10},true),uat);
-  // After protected promotion there is NO administrator-only barrier to v11.
+  for(const code of [9,10,11]){
+    const previous={...active9,versionCode:code};
+    assert.strictEqual(selectOwnerAndroidUatRelease(previous,true),uat);
+    assert.strictEqual(selectOwnerAndroidUatRelease(previous,false),previous);
+  }
+  // After protected promotion there is NO administrator-only barrier to v12.
   assert.strictEqual(selectOwnerAndroidUatRelease(uat,false),uat);
   assert.strictEqual(selectOwnerAndroidUatRelease(uat,true),uat);
   const ticket=releaseTicket("synthetic-ticket","staff-session",uat,400);
