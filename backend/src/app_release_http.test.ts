@@ -60,7 +60,7 @@ test("Compute deployment has no mandatory Android release secret bindings before
   assert.equal(releaseConfig({}),null);
 });
 
-test("v10 in-app UAT appears only to authenticated PRIMARY_OWNER while global latest is v9",()=>{
+test("T5-D v11 canary uses actual signed bytes; published updates remain available to non-owner users",()=>{
   const erpSigner="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
   const active9={schema:1 as const,versionCode:9,versionName:"0.9.0",
     packageName:ERP_ANDROID_PACKAGE,signerSha256:erpSigner,
@@ -69,21 +69,33 @@ test("v10 in-app UAT appears only to authenticated PRIMARY_OWNER while global la
     sourceSha:"ac65f22832d72579bdbe95c851091264c8cc2af2",
     releasedAt:"2026-11-29T11:20:36.819Z",notes:"APK 0.9.0"};
   assert.ok(validateRelease(active9,erpSigner));
-  // Non-owner must never receive the v10 candidate.
   assert.strictEqual(selectOwnerAndroidUatRelease(active9,false),active9);
   assert.equal(selectOwnerAndroidUatRelease(null,true),null);
-  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,versionCode:8},true)!.versionCode,8);
-  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,signerSha256:"f".repeat(64)},true)!.versionCode,9);
+  for(const code of [1,8,11,12]){
+    const current={...active9,versionCode:code};
+    assert.strictEqual(selectOwnerAndroidUatRelease(current,true),current);
+    assert.strictEqual(selectOwnerAndroidUatRelease(current,false),current);
+  }
+  for(const patch of [{signerSha256:"f".repeat(64)},{packageName:"other.app"}]){
+    const wrong={...active9,...patch};
+    assert.strictEqual(selectOwnerAndroidUatRelease(wrong,true),wrong);
+  }
   const uat=selectOwnerAndroidUatRelease(active9,true)!;
-  assert.equal(uat.versionCode,10);
-  assert.equal(uat.versionName,"0.10.0");
-  assert.equal(uat.objectKey,"releases/10/erp-10.apk");
-  assert.equal(uat.size,66507422);
-  assert.equal(uat.sha256,"3d2534aeaeaa7039301d4765fc9f7200046522d2ce5e7ffe8b9b6c13578bfc25");
+  assert.equal(uat.versionCode,11);
+  assert.equal(uat.versionName,"0.11.0");
+  assert.equal(uat.objectKey,"releases/11/erp-11.apk");
+  assert.equal(uat.size,66523826);
+  assert.equal(uat.sha256,"6da0163c32a4003fed8628a8747813c952e5b5635d9a6e37d5d65a72caa8e4f4");
   assert.equal(uat.signerSha256,erpSigner);
-  assert.equal(uat.sourceSha,"849004502a026243c5570373b91c9f9881abba87");
+  assert.equal(uat.sourceSha,"5ea80f482613c9a1030a4e5da576e83844826c20");
   assert.ok(validateRelease(uat,erpSigner));
+  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,versionCode:10},true),uat);
+  // After protected promotion there is NO administrator-only barrier to v11.
+  assert.strictEqual(selectOwnerAndroidUatRelease(uat,false),uat);
   assert.strictEqual(selectOwnerAndroidUatRelease(uat,true),uat);
-  // The globally active R2 pointer remains v9 until protected publisher and UAT PASS.
-  assert.equal(active9.versionCode,9);
+  const ticket=releaseTicket("synthetic-ticket","staff-session",uat,400);
+  assert.equal(validTicket("synthetic-ticket","staff-session",uat,400,ticket,100),true);
+  assert.equal(validTicket("synthetic-ticket","other-session",uat,400,ticket,100),false);
+  assert.equal(validTicket("synthetic-ticket","staff-session",active9,400,ticket,100),false);
+  assert.equal(active9.versionCode,9,"canary never mutates global pointer");
 });
