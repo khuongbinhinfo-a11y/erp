@@ -17,6 +17,23 @@ type Release={
 type Config={r2:R2Config|null;readOrigin:string|null;signer:string;ticketKey:string};
 const RELEASE_READ_ORIGIN="https://erp-android-download.gustavjung24.workers.dev";
 const PINNED_SIGNER="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
+// Immutable signed v10 is visible for controlled real-device UAT to the
+// authenticated installation PRIMARY_OWNER only. Global latest.json stays at v9.
+// Remove this canary when v10 is promoted through the protected publisher.
+const OWNER_UAT_V10:Release={
+  schema:1,versionCode:10,versionName:"0.10.0",packageName:ERP_ANDROID_PACKAGE,
+  sha256:"3d2534aeaeaa7039301d4765fc9f7200046522d2ce5e7ffe8b9b6c13578bfc25",
+  signerSha256:PINNED_SIGNER,size:66507422,objectKey:"releases/10/erp-10.apk",
+  sourceSha:"849004502a026243c5570373b91c9f9881abba87",
+  releasedAt:"2026-11-29T15:13:27.483Z",
+  notes:"ERP Android 0.10.0 — nghiệm thu cập nhật trong ứng dụng",
+};
+export function selectOwnerAndroidUatRelease(current:Release|null,isPrimaryOwner:boolean):Release|null{
+  if(!isPrimaryOwner||!current||current.versionCode!==9||
+     current.packageName!==ERP_ANDROID_PACKAGE||current.signerSha256!==PINNED_SIGNER)
+    return current;
+  return OWNER_UAT_V10;
+}
 function releaseRead(config:Config,method:"GET"|"HEAD",key:string):string{
   // Even the read-only Worker fallback is restricted to immutable release keys.
   if(!/^releases\/(?:latest\.json|[1-9][0-9]*\/erp-[1-9][0-9]*\.apk)$/.test(key))
@@ -80,11 +97,16 @@ async function active(config:Config):Promise<Release|null>{
   try{release=validateRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")),config.signer);}
   catch{throw new Fault(503,"RELEASE_INVALID");}
   if(!release)throw new Fault(503,"RELEASE_INVALID");
+  await ensureSignedReleaseArtifact(config,release);
+  return release;
+}
+async function ensureSignedReleaseArtifact(config:Config,release:Release):Promise<void>{
   const head=await fetch(releaseRead(config,"HEAD",release.objectKey),{
     method:"HEAD",redirect:"error",signal:AbortSignal.timeout(8000)});
-  if(!head.ok||head.headers.get("content-length")!==String(release.size)||
-    !releaseMetadata(head,config,release))throw new Fault(503,"RELEASE_INVALID");
-  return release;
+  try{
+    if(!head.ok||head.headers.get("content-length")!==String(release.size)||
+       !releaseMetadata(head,config,release))throw new Fault(503,"RELEASE_INVALID");
+  }finally{await head.body?.cancel();}
 }
 function json(res:ServerResponse,status:number,data:unknown,id:string){
   res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store",
@@ -110,11 +132,21 @@ export async function handleAppReleaseHttp(req:IncomingMessage,res:ServerRespons
     if(!opts.pool||!opts.installationId||!await ready())throw new Fault(503,"RELEASE_UNAVAILABLE");
     const db=await opts.pool.connect();
     let scope:string;
+    let isPrimaryOwner=false;
     try{
       const actor=await resolveSession(db,opts.installationId,token);
       if(!actor)throw new Fault(401,"AUTH_DENIED");
       const grants=await userAccess(db,opts.installationId,actor.actorId);
       if(!grants.length)throw new Fault(403,"FORBIDDEN");
+      // Only PRIMARY_OWNER can exercise v10 before release activation.
+      // This read-only role check is repeated for latest, ticket and every download range.
+      const role=await db.query(
+        `SELECT 1 FROM user_role ur JOIN app_role ar
+            ON ar.installation_id=ur.installation_id AND ar.id=ur.role_id
+          WHERE ur.installation_id=$1 AND ur.user_id=$2
+            AND ar.code='PRIMARY_OWNER' LIMIT 1`,
+        [opts.installationId,actor.actorId]);
+      isPrimaryOwner=(role.rowCount??0)>0;
       // Revalidate all grants and the same live session on every range request.
       const scopeGrants=grants.map(g=>JSON.stringify([g.permission,g.branchId,g.warehouseId])).sort();
       scope=createHash("sha256").update(JSON.stringify([opts.installationId,actor.actorId,token,scopeGrants])).digest("hex");
@@ -125,7 +157,9 @@ export async function handleAppReleaseHttp(req:IncomingMessage,res:ServerRespons
     const issue=path==="/v1/app/releases/ticket"&&req.method==="POST";
     const download=path==="/v1/app/releases/download"&&req.method==="GET";
     if(!latest&&!issue&&!download)throw new Fault(404,"NOT_FOUND");
-    const release=await active(config);
+    const globallyActive=await active(config);
+    const release=selectOwnerAndroidUatRelease(globallyActive,isPrimaryOwner);
+    if(release!==globallyActive&&release)await ensureSignedReleaseArtifact(config,release);
     if(latest){
       const publicRelease=release?{versionCode:release.versionCode,versionName:release.versionName,
         packageName:release.packageName,sha256:release.sha256,signerSha256:release.signerSha256,
