@@ -54,8 +54,16 @@ void main(){
     };
     expect(erpSalesStage(row),ErpSalesStage.confirmed);
     expect(erpSalesMatchesFilter(row,'confirmed'),isTrue);
+    row['deliveryChoice']='TRIP';
+    row['fulfillmentStatus']='ALLOCATED';
+    expect(erpSalesStage(row),ErpSalesStage.allocated);
+    expect(erpSalesMatchesFilter(row,'confirmed'),isFalse);
+    expect(erpSalesMatchesFilter(row,'warehouse'),isTrue);
     row['fulfillmentStatus']='PARTIAL';
     expect(erpSalesStage(row),ErpSalesStage.warehouse);
+    expect(erpSalesMatchesFilter(row,'confirmed'),isFalse);
+    expect(erpSalesMatchesFilter(row,'warehouse'),isTrue);
+    row['deliveryChoice']='MANUAL';
     row['fulfillmentStatus']='COMPLETED';
     expect(erpSalesStage(row),ErpSalesStage.issued);
     expect(erpSalesMatchesFilter(row,'confirmed'),isFalse);

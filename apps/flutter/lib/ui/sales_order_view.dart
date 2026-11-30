@@ -88,8 +88,7 @@ bool erpSalesCanHold(Map<String,dynamic> row)=>
 
 bool erpSalesMatchesFilter(Map<String,dynamic> row,String filter)=>switch(filter){
   'entry'=>row['versionStatus']=='DRAFT'&&row['status']!='CANCELLED',
-  'confirmed'=>const [ErpSalesStage.confirmed,ErpSalesStage.allocated,
-    ErpSalesStage.warehouse].contains(erpSalesStage(row)),
+  'confirmed'=>erpSalesStage(row)==ErpSalesStage.confirmed,
   'completed'=>erpSalesStage(row)==ErpSalesStage.completed,
   'debt'=>erpSalesHasDebt(row),
   'warehouse'=>erpSalesCanHold(row),
