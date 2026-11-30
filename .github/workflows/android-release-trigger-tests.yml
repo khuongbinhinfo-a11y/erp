@@ -18,3 +18,7 @@ jobs:
           python-version: '3.12'
       - name: Reject unapproved events and malformed signing requests
         run: python3 -m unittest discover -s apps/flutter/platform -p test_resolve_android_release.py -v
+      - name: Validate staging command and signed-source CI provenance
+        run: python3 -m unittest discover -s apps/flutter/platform -p test_android_stage_request.py -v
+      - name: Verify immutable R2 OIDC scope, stream hash and retry guards
+        run: node --test apps/flutter/platform/test_erp_r2_oidc_stage_worker.mjs

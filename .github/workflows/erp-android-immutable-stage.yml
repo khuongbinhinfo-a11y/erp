@@ -1,0 +1,107 @@
+name: ERP Android immutable R2 staging
+on:
+  workflow_run:
+    workflows: ['ERP Android signed release']
+    types: [completed]
+    branches: [main]
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  actions: read
+  issues: write
+  id-token: write
+concurrency:
+  group: erp-android-immutable-stage
+  cancel-in-progress: false
+jobs:
+  stage:
+    if: >-
+      github.repository == 'khuongbinhinfo-a11y/erp' &&
+      ((github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      contains(github.event.workflow_run.head_commit.message, '[erp-apk:')) ||
+      (github.event_name == 'issue_comment' && github.event.issue.number == 46 &&
+      !github.event.issue.pull_request &&
+      (github.event.comment.user.login == 'khuongbinhinfo-a11y' ||
+      github.event.comment.user.login == 'gustavjung24-ops') &&
+      startsWith(github.event.comment.body, '/erp-android-stage ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: android-r2-publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SIGNER: '545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028'
+      UPLOADER: 'https://erp-android-r2-immutable-stage.gustavjung24.workers.dev'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate trusted signing run and both source/context CI before any R2 writes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 apps/flutter/platform/android_stage_request.py
+      - name: Verify unchanged application, original signer and exact APK version
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SIGNED_SHA" "$GITHUB_SHA"
+          for path in apps/flutter/lib apps/flutter/assets apps/flutter/pubspec.yaml apps/flutter/platform/prepare_native.py apps/flutter/platform/android; do
+            test "$(git rev-parse "$SIGNED_SHA:$path")" = "$(git rev-parse "$GITHUB_SHA:$path")"
+          done
+          gh run download "$SIGNED_RUN" --repo "$GITHUB_REPOSITORY" -n erp-android-signed -D signed
+          test "$(cat signed/commit.txt)" = "$SIGNED_SHA"
+          test "$(cat signed/signer.txt)" = "$SIGNER"
+          (cd signed && sed 's|signed/||g' SHA256SUMS | sha256sum -c -)
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          bash apps/flutter/platform/verify_android_signed.sh signed/erp.apk "$tools" \
+            vn.erpdistribution.erp_distribution "$BUILD_NUMBER" "$VERSION_NAME" "$SIGNER"
+      - name: Upload immutable APK and compare full remote bytes
+        id: upload
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          sha="$(sha256sum signed/erp.apk | cut -d' ' -f1)"
+          bytes="$(wc -c < signed/erp.apk | tr -d ' ')"
+          test "$bytes" -gt 1000
+          test "$bytes" -le 314572800
+          request_auth="$(mktemp "$RUNNER_TEMP/erp-oidc-request.XXXXXX")"
+          upload_auth="$(mktemp "$RUNNER_TEMP/erp-oidc-upload.XXXXXX")"
+          trap 'rm -f "$request_auth" "$upload_auth"' EXIT
+          printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" > "$request_auth"
+          oidc="$(curl -fsS --max-time 30 -H "@$request_auth" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=erp-android-r2-immutable-stage" | jq -er '.value')"
+          test -n "$oidc"
+          printf 'Authorization: Bearer %s\n' "$oidc" > "$upload_auth"
+          unset oidc
+          base="$UPLOADER/stage/$BUILD_NUMBER/$VERSION_NAME"
+          curl -fsS --max-time 240 --retry 2 -H "@$upload_auth" \
+            -H "X-ERP-SHA256: $sha" -H "X-ERP-SIGNER-SHA256: $SIGNER" \
+            -H "X-ERP-SOURCE-SHA: $SIGNED_SHA" -H "X-ERP-VERSION-CODE: $BUILD_NUMBER" \
+            -H "X-ERP-VERSION-NAME: $VERSION_NAME" \
+            -H 'Content-Type: application/vnd.android.package-archive' \
+            -X PUT --data-binary @signed/erp.apk "$base/upload"
+          curl -fsS --max-time 240 --retry 2 -H "@$upload_auth" \
+            -H "X-ERP-SOURCE-SHA: $SIGNED_SHA" "$base/readback" -o "$RUNNER_TEMP/erp-readback.apk"
+          test "$(wc -c < "$RUNNER_TEMP/erp-readback.apk" | tr -d ' ')" = "$bytes"
+          test "$(sha256sum "$RUNNER_TEMP/erp-readback.apk" | cut -d' ' -f1)" = "$sha"
+          printf 'ERP_ANDROID_R2_READBACK_PASS code=%s version=%s bytes=%s sha256=%s source=%s\n' \
+            "$BUILD_NUMBER" "$VERSION_NAME" "$bytes" "$sha" "$SIGNED_SHA"
+          printf 'APK_SHA256=%s\nAPK_BYTES=%s\n' "$sha" "$bytes" >> "$GITHUB_ENV"
+      - name: Record actual R2 evidence without promoting latest
+        if: success()
+        run: |
+          set -euo pipefail
+          {
+            printf 'ERP Android immutable R2 staging verified. NOT OTA completion.\n\n'
+            printf -- '- Signed source: `%s`; signed run: `%s`\n' "$SIGNED_SHA" "$SIGNED_RUN"
+            printf -- '- Version: `%s` / code `%s`; immutable key: `releases/%s/erp-%s.apk`\n' "$VERSION_NAME" "$BUILD_NUMBER" "$BUILD_NUMBER" "$BUILD_NUMBER"
+            printf -- '- SHA256: `%s`; size: `%s`; signer: `%s`\n' "$APK_SHA256" "$APK_BYTES" "$SIGNER"
+            printf -- '- Stage run: https://github.com/%s/actions/runs/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf -- '- Full remote byte readback PASS. latest.json unchanged. Production downloader/backend compatibility and real-device UAT are still required.\n'
+          } > "$RUNNER_TEMP/erp-stage-receipt.md"
+          gh issue comment 46 --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/erp-stage-receipt.md"
