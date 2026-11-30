@@ -1,0 +1,58 @@
+name: T5-D CI source preparation
+on:
+  push:
+    branches: [agent/t5-d-execution-completion]
+    paths: [.github/workflows/t5d-ci-source-blob.yml]
+permissions:
+  contents: write
+jobs:
+  prepare:
+    if: github.repository == 'khuongbinhinfo-a11y/erp' && github.ref == 'refs/heads/agent/t5-d-execution-completion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Store verified CI blob only, never move any ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, hashlib, json, base64
+          s=pathlib.Path('.github/workflows/ci.yml').read_text()
+          needle='          node --check backend/scripts/md-0031-codespaces-migration.mjs\n'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'''          node --check backend/scripts/t5d-0032-codespaces-migration.mjs
+          if (cd backend && node --experimental-strip-types scripts/t5d-0032-codespaces-migration.mjs --check >/tmp/t5d-close-negative.log 2>&1); then
+            echo 'T5-D completion operator unexpectedly ran inside CI' >&2
+            exit 1
+          fi
+          ''')
+          s=s.replace('          \n','\n') if False else s
+          s=s.replace('          '+"           node --check backend/scripts/t3b-0024-codespaces-migration.mjs", "           node --check backend/scripts/t3b-0024-codespaces-migration.mjs")
+          needle='SELECT count(*) FROM public.schema_migrations" | grep -qx 31'
+          assert s.count(needle)==1
+          s=s.replace(needle,'SELECT count(*) FROM public.schema_migrations" | grep -qx 32')
+          raw=s.encode()
+          assert hashlib.sha256(raw).hexdigest()=='5f1a14dadc087fe6986cf55897cb4fba0db41ccf02db06854467152cc0fe4f58'
+          pathlib.Path('/tmp/t5d-ci-blob.json').write_text(json.dumps({'encoding':'base64','content':base64.b64encode(raw).decode()}))
+          PY
+          blob=$(gh api --method POST repos/khuongbinhinfo-a11y/erp/git/blobs --input /tmp/t5d-ci-blob.json --jq .sha)
+          test "$blob" = 'f0baf750ae99e81d3399fe319fc9a7aff6cb8b84'
+          echo "ERP_T5D_CI_BLOB=$blob"
+      - name: Read-only public Production health, no authentication or mutation
+        run: |
+          python3 - <<'PY'
+          import urllib.request, json
+          base='https://gh30k50bvsc0o9298w9leivf.sin.prisma.build'
+          for path in ['/health/release','/health/ready']:
+            try:
+              with urllib.request.urlopen(base+path,timeout=25) as r:
+                value=json.load(r)
+                safe={k:value[k] for k in ['service','status','releaseSha','contract'] if k in value}
+                print('ERP_T5D_READ_ONLY_HEALTH',path,r.status,json.dumps(safe))
+            except Exception as e:
+              print('ERP_T5D_HEALTH_UNVERIFIED',path,type(e).__name__)
+          PY
