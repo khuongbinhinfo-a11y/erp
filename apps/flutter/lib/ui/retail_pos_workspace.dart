@@ -70,7 +70,15 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     final cache=_photoCache??=PosProductPhotoCache((id)=>client.productPhotos(session.token,branch,id));
     return cache.urlFor(productId);
   }
-  Timer? _debounce;
+  Timer? _debounce,_quoteDebounce;
+  Future<void> _scanTail=Future<void>.value();
+  int _scanCount=0;
+  bool _paymentDialogOpen=false;
+  void _resetFastInput(){
+    _debounce?.cancel();_quoteDebounce?.cancel();
+    _scanTail=Future<void>.value();_scanCount=0;
+    _paymentDialogOpen=false;_searching=false;_quoting=false;
+  }
   Future<void> _pendingWrite=Future<void>.value();
   int _generation=0,_quoteVersion=0,_searchVersion=0,_catalogVersion=0,_customerChoiceVersion=0;
   bool _loading=true,_searching=false,_quoting=false,_configOpen=false,_cached=false,_catalogLoading=false;
@@ -84,7 +92,11 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   String? _posError;
   String _nonce()=>DateTime.now().microsecondsSinceEpoch.toString()+'-'+
     Random.secure().nextInt(0x7fffffff).toRadixString(16);
-  bool get _canSettle=>_lines.isNotEmpty&&_total!=null&&_priceList!=null&&
+  bool get _canEditCart=>!_loading&&!_busyAction&&!_paymentDialogOpen&&
+    _pendingCheckout==null&&_branch!=null&&_warehouse!=null&&_hasSalesGrant;
+  bool get _canConfigure=>!_loading&&!_busyAction&&!_paymentDialogOpen&&
+    _pendingCheckout==null&&_scanCount==0;
+  bool get _canSettle=>!_loading&&_hasSalesGrant&&_scanCount==0&&_lines.isNotEmpty&&_total!=null&&_priceList!=null&&
     _walkIn!=null&&!_quoting&&_priced.length==_lines.length&&
     _shift!=null&&!_busyAction&&_pendingCheckout==null;
 
@@ -97,7 +109,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         old.session.installationId!=widget.session.installationId||old.client!=widget.client){
       _clearPhotoCache();
       ++_generation;++_quoteVersion;++_searchVersion;++_catalogVersion;
-      _debounce?.cancel();_search.clear();
+      _resetFastInput();_search.clear();
       _branch=null;_warehouse=null;_priceList=null;_walkIn=null;_canonicalWalkIn=null;_preparingWalkIn=false;++_customerChoiceVersion;
       _lines=[];_matches=[];_catalog=[];_priced=[];_total=null;_error=null;
       _shift=null;_pendingCheckout=null;_lastReceipt=null;
@@ -107,7 +119,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   @override void dispose(){
     ++_generation;++_quoteVersion;++_searchVersion;++_catalogVersion;
     _clearPhotoCache();
-    _debounce?.cancel();_search.dispose();_searchFocus.dispose();
+    _resetFastInput();_search.dispose();_searchFocus.dispose();
     super.dispose();
   }
 
@@ -136,7 +148,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   Future<void> _loadBranch(String branch)async{
     _clearPhotoCache();
     final g=++_generation;
-    ++_quoteVersion;++_searchVersion;++_catalogVersion;_debounce?.cancel();
+    ++_quoteVersion;++_searchVersion;++_catalogVersion;_resetFastInput();
     setState((){
       _branch=branch;_warehouse=null;_priceList=null;_walkIn=null;_canonicalWalkIn=null;_preparingWalkIn=false;++_customerChoiceVersion;
       _lines=[];_priced=[];_matches=[];_catalog=[];_total=null;_quoteError=null;
@@ -170,10 +182,13 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         _priceList=(preferred??lists.firstOrNull)?['id'] as String?;
         _canonicalWalkIn=walkIn is Map&&walkIn['active']==true?walkIn['id'] as String?:null;
          _walkIn=_canonicalWalkIn;
-        _loading=false;
       });
+      await _pendingWrite;
+      if(!mounted||g!=_generation)return;
       await _restoreCart(g);
       await _loadPosState(g);
+      if(!mounted||g!=_generation)return;
+      setState(()=>_loading=false);
       unawaited(_loadCatalog(g));
     }on ErpApiError catch(e){
       if(mounted&&g==_generation)setState((){_loading=false;_error=e.message;});
@@ -215,21 +230,33 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         ?store.clearRetailCart(scope):store.saveRetailCart(scope,snapshot));
   }
   Future<void> _setWarehouse(String value)async{
-    if(value==_warehouse)return;
+    if(value==_warehouse||!_canConfigure)return;
     _queueSave();
     final g=++_generation;
-    ++_quoteVersion;
+    ++_quoteVersion;++_searchVersion;++_catalogVersion;
+    _resetFastInput();
     setState((){
       _warehouse=value;_lines=[];_priced=[];_total=null;
+      _loading=true;_search.clear();_shift=null;_lastReceipt=null;
+      _pendingCheckout=null;++_customerChoiceVersion;
        // The pending server command remains retryable with the same key.
        // A warehouse switch must not leave the guest action disabled.
        _preparingWalkIn=false;
       _matches=[];_quoteError=null;
     });
-    await _pendingWrite;
-    await _restoreCart(g);
-    await _loadPosState(g);
-    unawaited(_loadCatalog(g));
+    try{
+      await _pendingWrite;
+      if(!mounted||g!=_generation)return;
+      await _restoreCart(g);
+      await _loadPosState(g);
+      if(!mounted||g!=_generation)return;
+      setState(()=>_loading=false);
+      unawaited(_loadCatalog(g));
+    }catch(_){
+      if(mounted&&g==_generation)setState((){
+        _loading=false;_error='Không lưu được giỏ trước khi đổi kho.';
+      });
+    }
   }
   Future<void> _loadCatalog(int generation)async{
     final branch=_branch,request=++_catalogVersion;
@@ -331,7 +358,17 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     finally{if(mounted)setState(()=>_busyAction=false);}
   }
   Future<void> _checkoutDialog()async{
-    final total=_total;
+    if(!_canSettle||_paymentDialogOpen)return;
+    final generation=_generation;
+    setState(()=>_paymentDialogOpen=true);
+    try{
+      await _checkoutDialogBody(generation);
+    }finally{
+      if(mounted&&generation==_generation)setState(()=>_paymentDialogOpen=false);
+    }
+  }
+  Future<void> _checkoutDialogBody(int generation)async{
+    final total=_total,stamp=_cartStamp();
     if(!_canSettle||total==null||_branch==null||_warehouse==null||_shift==null)return;
     final cash=TextEditingController(text:erpNumberText(total));
     final bank=TextEditingController(text:'0');
@@ -382,7 +419,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     // Dispose controllers only after Flutter has detached all text fields.
     await route.completed;
     cash.dispose();bank.dispose();
-    if(payment==null||!mounted||!_canSettle)return;
+    if(payment==null||!mounted||generation!=_generation||stamp!=_cartStamp()||!_canSettle)return;
     try{
       final totalMoney=BigInt.parse(total),cashMoney=BigInt.parse(payment['cashReceived']!),
         bankMoney=BigInt.parse(payment['bankAmount']!);
@@ -408,9 +445,10 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     final command={'key':'pos-checkout-'+_nonce(),'body':fields};
     try{
       await _pendingWrite;
+      if(!mounted||generation!=_generation||stamp!=_cartStamp()||!_canSettle)return;
       await store.saveRetailPending(scope,command);
     }catch(_){if(mounted)setState(()=>_posError='Có giao dịch chưa đối soát. Hãy kiểm tra trước.');return;}
-    if(!mounted)return;
+    if(!mounted||generation!=_generation)return;
     setState(()=>_pendingCheckout=command);
     await _resolvePendingCheckout();
   }
@@ -597,7 +635,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
 
   Future<void> _chooseWalkIn()async{
      final branch=_branch,actor=widget.session.actorId;
-     if(branch==null||_loading||!_hasSalesGrant||_preparingWalkIn)return;
+     if(branch==null||!_canConfigure||!_hasSalesGrant||_preparingWalkIn)return;
      if(_canonicalWalkIn!=null){
        setState((){++_customerChoiceVersion;_walkIn=_canonicalWalkIn;});
        unawaited(_quote());
@@ -637,7 +675,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
      }
    }
    void _changePriceList(String value){
-    if(value==_priceList)return;
+    if(value==_priceList||!_canConfigure)return;
     setState((){_priceList=value;});
     unawaited(_quote());
   }
@@ -646,7 +684,17 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     ..._lines.map((x)=>x.id+':'+x.quantity),
   ].join('|');
 
+  // Invalidate immediately, then coalesce rapid quantity edits. Old signatures
+  // are never eligible for checkout while a new quote is pending.
+  void _scheduleQuote(){
+    _quoteDebounce?.cancel();
+    ++_quoteVersion;
+    setState((){_priced=[];_total=null;_quoteError=null;_quoting=_lines.isNotEmpty;});
+    if(_lines.isEmpty)return;
+    _quoteDebounce=Timer(const Duration(milliseconds:120),()=>unawaited(_quote()));
+  }
   Future<void> _quote()async{
+    _quoteDebounce?.cancel();
     final version=++_quoteVersion,stamp=_cartStamp();
     setState((){_priced=[];_total=null;_quoteError=null;_quoting=_lines.isNotEmpty;});
     if(_lines.isEmpty)return;
@@ -676,22 +724,26 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     }
   }
   void _editCart(Map<String,dynamic> sku,{int delta=1,bool refocus=true}){
-    if(!_hasSalesGrant||sku['id'] is! String)return;
+    if(!_canEditCart||sku['id'] is! String)return;
     final id=sku['id'] as String;
     final at=_lines.indexWhere((x)=>x.id==id);
-    if(at<0&&(_lines.length>=30||delta<0))return;
+    if(at<0&&(_lines.length>=30||delta<0)){
+      if(delta>0)setState(()=>_posError='Giỏ đã đủ 30 mặt hàng.');
+      return;
+    }
     if(at<0){setState(()=>_lines.add(_RetailLine(sku,'1')));}
     else{
       final next=erpRetailStepQuantity(_lines[at].quantity,delta);
-      if(next==null)return;
+      if(next==null){setState(()=>_posError='Số lượng vượt giới hạn hợp lệ.');return;}
       setState(()=>_lines[at].quantity=next);
     }
-    _queueSave();unawaited(_quote());
+    _queueSave();_scheduleQuote();
     if(refocus){_search.clear();_onSearch('');_searchFocus.requestFocus();}
   }
   void _remove(int i){
+    if(!_canEditCart||i<0||i>=_lines.length)return;
     setState(()=>_lines.removeAt(i));
-    _queueSave();unawaited(_quote());
+    _queueSave();_scheduleQuote();
   }
   void _onSearch(String query){
     _debounce?.cancel();
@@ -720,14 +772,44 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     }
   }
   Future<void> _onScan(String text)async{
-    final term=text.trim();
-    if(term.isEmpty)return;
-    _debounce?.cancel();
-    final rows=await _findSku(term);
-    if(!mounted)return;
-    final exact=rows.where((sku)=>sku['barcode']?.toString()==term||
-      sku['code']?.toString().toLowerCase()==term.toLowerCase()).toList();
-    if(exact.length==1)_editCart(exact.single);
+    final term=text.trim(),branch=_branch,generation=_generation;
+    if(term.isEmpty||branch==null||!_canEditCart)return;
+    final client=widget.client,session=widget.session;
+    // Clear the submitted buffer now, not when a slow response returns.
+    _debounce?.cancel();_search.clear();_onSearch('');_searchFocus.requestFocus();
+    final displayVersion=_searchVersion;
+    setState(()=>_scanCount++);
+    // Accepted Enter events are independent of search-as-you-type and are
+    // processed in order. Retired scope results cannot mutate the new cart.
+    final next=_scanTail.then((_)async{
+      try{
+        if(!mounted||generation!=_generation||!_canEditCart)return;
+        final result=await client.salesCatalog(session,'r1/skus',branchId:branch,query:term);
+        if(!mounted||generation!=_generation||!_canEditCart)return;
+        final rows=result.items.where((sku)=>sku['active']!=false).toList();
+        final exact=rows.where((sku)=>sku['barcode']?.toString()==term||
+          sku['code']?.toString().toLowerCase()==term.toLowerCase()).toList();
+        if(result.cached)setState(()=>_cached=true);
+        if(exact.length==1){
+          _editCart(exact.single,refocus:false);
+        }else if(displayVersion==_searchVersion&&_search.text.isEmpty){
+          setState((){
+            _search.text=term;_matches=rows;
+            _posError=exact.length>1?'Có nhiều SKU trùng mã, hãy chọn đúng sản phẩm.':
+              rows.isEmpty?'Không tìm thấy mã đã quét.':null;
+          });
+        }else{
+          setState(()=>_posError='Có mã quét không xác định duy nhất: '+term);
+        }
+      }catch(_){
+        if(mounted&&generation==_generation)setState(()=>_posError=
+          'Chưa tìm được mã '+term+'. Kiểm tra kết nối và quét lại.');
+      }finally{
+        if(mounted&&generation==_generation)setState(()=>_scanCount--);
+      }
+    });
+    _scanTail=next;
+    await next;
   }
 
 
@@ -738,13 +820,13 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     final rows=typing?_matches:(wide?_catalog:<Map<String,dynamic>>[]);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         TextField(key:const ValueKey('pos-sku-search'),controller:_search,focusNode:_searchFocus,
-          enabled:!_loading&&_branch!=null&&_hasSalesGrant,
+          enabled:_canEditCart,
           textInputAction:TextInputAction.search,autocorrect:false,
           onChanged:_onSearch,onSubmitted:(value)=>unawaited(_onScan(value)),
           decoration:InputDecoration(
             prefixIcon:const Icon(Icons.qr_code_scanner),hintText:'Quét mã vạch hoặc tìm sản phẩm',
             isDense:true,border:const OutlineInputBorder(),
-            suffixIcon:_searching?const Padding(padding:EdgeInsets.all(12),
+            suffixIcon:(_searching||_scanCount>0)?const Padding(padding:EdgeInsets.all(12),
               child:SizedBox(height:16,width:16,child:CircularProgressIndicator(strokeWidth:2))):
               _search.text.isNotEmpty?IconButton(tooltip:'Xóa tìm kiếm',
                 onPressed:(){_search.clear();_onSearch('');setState((){});},
@@ -772,7 +854,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                 side:BorderSide(color:palette.border)),
               child:InkWell(
                 key:ValueKey('pos-grid-item-'+item['id'].toString()),
-                onTap:()=>_editCart(item),
+                onTap:_canEditCart?()=>_editCart(item):null,
                 child:Padding(padding:const EdgeInsets.all(8),child:Column(
                   crossAxisAlignment:CrossAxisAlignment.start,children:[
                     // Wide-screen catalog: photos take the main visual space
@@ -830,7 +912,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
               subtitle:Text([item['code'],item['unitCode'],item['barcode']]
                 .where((v)=>v!=null&&v.toString().isNotEmpty).join(' · '),
                 maxLines:1,overflow:TextOverflow.ellipsis),
-              onTap:()=>_editCart(item));
+              onTap:_canEditCart?()=>_editCart(item):null);
           })),
         if(_loading)const LinearProgressIndicator(),
         if(_error!=null)Text(_error!,style:TextStyle(color:palette.danger)),
@@ -847,9 +929,9 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
           Expanded(child:Text('Giỏ hàng · '+_lines.length.toString()+' mặt hàng',
             style:TextStyle(fontWeight:FontWeight.w700,color:palette.ink))),
           if(_lines.isNotEmpty)TextButton(
-            key:const ValueKey('pos-clear-cart'),onPressed:(){
-              setState(()=>_lines=[]);_queueSave();unawaited(_quote());
-            },child:const Text('Xóa giỏ')),
+            key:const ValueKey('pos-clear-cart'),onPressed:_canEditCart&&_scanCount==0?(){
+              setState(()=>_lines=[]);_queueSave();_scheduleQuote();
+            }:null,child:const Text('Xóa giỏ')),
         ]),
         Expanded(child:_lines.isEmpty
           ?Center(child:Text('Quét mã hoặc chọn sản phẩm để bắt đầu',
@@ -885,7 +967,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                     IconButton(key:ValueKey('pos-minus-'+i.toString()),
                       constraints:const BoxConstraints(minWidth:40,minHeight:40),
                       padding:EdgeInsets.zero,iconSize:21,
-                      onPressed:line.quantity=='1'?null:()=>_editCart(line.sku,delta:-1,refocus:false),
+                      onPressed:!_canEditCart||line.quantity=='1'?null:()=>_editCart(line.sku,delta:-1,refocus:false),
                       tooltip:'Giảm số lượng',icon:const Icon(Icons.remove_circle_outline)),
                     Padding(padding:const EdgeInsets.symmetric(horizontal:3),
                       child:Text(erpNumberText(line.quantity),
@@ -893,13 +975,13 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                     IconButton(key:ValueKey('pos-plus-'+i.toString()),
                       constraints:const BoxConstraints(minWidth:40,minHeight:40),
                       padding:EdgeInsets.zero,iconSize:21,
-                      onPressed:()=>_editCart(line.sku,refocus:false),
+                      onPressed:_canEditCart?()=>_editCart(line.sku,refocus:false):null,
                       tooltip:'Tăng số lượng',icon:const Icon(Icons.add_circle_outline)),
                     const Spacer(),
                     IconButton(key:ValueKey('pos-remove-'+i.toString()),
                       constraints:const BoxConstraints(minWidth:40,minHeight:40),
                       padding:EdgeInsets.zero,iconSize:21,
-                      onPressed:()=>_remove(i),
+                      onPressed:_canEditCart?()=>_remove(i):null,
                       tooltip:'Bỏ sản phẩm',icon:const Icon(Icons.delete_outline)),
                   ]),
                 ]));
@@ -931,7 +1013,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
           icon:const Icon(Icons.cancel_outlined),
           label:const Text('Hủy lệnh sau đối soát để sửa giỏ')),
         if(!keyboardOpen&&_pendingCheckout==null)FilledButton.icon(key:const ValueKey('pos-checkout-disabled'),
-          onPressed:_canSettle?_checkoutDialog:null,icon:const Icon(Icons.point_of_sale),
+          onPressed:_canSettle&&!_paymentDialogOpen?_checkoutDialog:null,icon:const Icon(Icons.point_of_sale),
           label:Text(_shift==null?'Mở ca trước khi thanh toán':
             _canSettle?'Thanh toán và hoàn tất bán':'Chọn hàng và xác minh giá để thanh toán')),
         if(!keyboardOpen)const SizedBox(height:3),
@@ -978,14 +1060,14 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
             Text(_shift==null?'Chưa mở ca':('Đang bán · '+(_shift?['counterName']?.toString()??'Quầy')),
               style:TextStyle(fontSize:12,color:palette.muted)),
             if(_shift==null)TextButton.icon(
-              key:const ValueKey('pos-open-shift'),onPressed:_busyAction?null:_openShift,
+              key:const ValueKey('pos-open-shift'),onPressed:!_canConfigure?null:_openShift,
               icon:const Icon(Icons.play_circle_outline),label:const Text('Mở ca bán')),
             if(_shift!=null)TextButton.icon(
               key:const ValueKey('pos-close-shift'),
-              onPressed:_busyAction||_pendingCheckout!=null?null:_closeShift,
+              onPressed:!_canConfigure?null:_closeShift,
               icon:const Icon(Icons.stop_circle_outlined),label:const Text('Đóng ca')),
             TextButton.icon(key:const ValueKey('pos-history'),
-              onPressed:_busyAction?null:_showHistory,
+              onPressed:_busyAction||_scanCount>0||_paymentDialogOpen?null:_showHistory,
               icon:const Icon(Icons.history),label:const Text('Lịch sử quầy')),
             if(_lastReceipt!=null)TextButton.icon(
               key:const ValueKey('pos-last-receipt'),
@@ -993,7 +1075,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
               label:const Text('Phiếu vừa bán')),
             if(_lastReceipt!=null&&_lastReceipt!['returnId']==null&&_shift!=null)TextButton(
               key:const ValueKey('pos-return-last'),
-              onPressed:_busyAction?null:_returnLastSale,
+              onPressed:!_canConfigure?null:_returnLastSale,
               child:const Text('Hoàn hàng')),
           ])),
         if(_posError!=null)Text(_posError!,style:TextStyle(color:palette.danger,fontSize:12)),
@@ -1015,7 +1097,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         const SizedBox(height:8),
         Padding(padding:const EdgeInsets.only(top:4),child:Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
            TextButton.icon(key:const ValueKey('pos-walk-in-quick'),
-             onPressed:_branch==null||_loading||_preparingWalkIn||!_hasSalesGrant
+             onPressed:_branch==null||!_canConfigure||_preparingWalkIn||!_hasSalesGrant
                ?null:()=>unawaited(_chooseWalkIn()),
              icon:const Icon(Icons.person_outline,size:18),
              label:Text(_preparingWalkIn?'Đang chuẩn bị…':'Khách lẻ')),
@@ -1049,6 +1131,6 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     items:rows.map((x)=>DropdownMenuItem<String>(value:x['id'] as String,
       child:Text(x['name']?.toString()??x['code']?.toString()??'—',
         maxLines:1,overflow:TextOverflow.ellipsis))).toList(),
-    onChanged:(value){if(value!=null)onChanged(value);},
+    onChanged:_canConfigure?(value){if(value!=null)onChanged(value);}:null,
   );
 }

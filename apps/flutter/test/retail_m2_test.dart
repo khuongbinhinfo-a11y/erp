@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +62,8 @@ void main(){
 
   testWidgets('POS has independent catalog and quote-driven basket, never confirms distribution order as paid',(tester)async{
     final calls=<String>[];
+    Completer<void>? firstScan;
+    int exactScans=0;
      var guestPrepares=0;
     final session=IdentitySession(actorId:customer,token:'mock-token',
       installationId:'test-installation',
@@ -94,6 +97,10 @@ void main(){
             expect(request.url.queryParameters['branchId'],branch);
             return reply({'items':[]});
           case '/v1/catalog/r1/skus':
+            if(firstScan!=null){
+              exactScans++;
+              if(exactScans==1)await firstScan!.future;
+            }
             return reply({'items':[{'id':sku,'productId':product,'code':'SKU-01',
               'productName':'Hàng bán lẻ A','unitCode':'cái',
               'barcode':'8931234567890','active':true}]});
@@ -108,7 +115,7 @@ void main(){
             final body=jsonDecode(request.body) as Map<String,dynamic>;
             final lines=body['lines'] as List<dynamic>;
             final quantity=(lines.first as Map)['quantity'].toString();
-            final total=quantity=='2'?'24000':'12000';
+            final total=(BigInt.parse(quantity)*BigInt.from(12000)).toString();
             return reply({'quote':{'lines':[{'sellSkuId':sku,'unitPrice':'12000',
               'lineTotal':total,
               'priceSignature':'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'}],
@@ -144,16 +151,35 @@ void main(){
     expect(find.byKey(const ValueKey('pos-checkout-disabled')),findsOneWidget);
     expect(tester.widget<FilledButton>(
       find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);
-    await tester.enterText(find.byKey(const ValueKey('pos-sku-search')),'8931234567890');
+    // A second scanner submission arrives while the first lookup is delayed.
+    firstScan=Completer<void>();
+    final search=find.byKey(const ValueKey('pos-sku-search'));
+    await tester.enterText(search,'8931234567890');
     await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pump(const Duration(milliseconds:250));
+    await tester.pump();
+    expect(exactScans,1);
+    await tester.enterText(search,'8931234567890');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    expect(exactScans,1,reason:'Committed scans are serialized');
+    expect(tester.widget<FilledButton>(
+      find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);
+    firstScan!.complete();
     await tester.pumpAndSettle();
-    // A barcode scanner sends Enter; exact barcode must add without a second tap.
+    expect(exactScans,2);
+    firstScan=null;
     expect(find.byKey(const ValueKey('pos-cart')),findsOneWidget);
     expect(find.byKey(const ValueKey('pos-plus-0')),findsOneWidget);
-    expect(find.textContaining('12,000 ₫'),findsWidgets);
+    expect(find.textContaining('24,000 ₫'),findsWidgets);
+    final quoteCount=calls.where((x)=>x=='POST /v1/sales/quote').length;
     await tester.tap(find.byKey(const ValueKey('pos-plus-0')));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(
+      find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull,
+      reason:'Stale quote cannot authorize payment');
+    await tester.tap(find.byKey(const ValueKey('pos-minus-0')));
     await tester.pumpAndSettle();
+    expect(calls.where((x)=>x=='POST /v1/sales/quote').length,quoteCount+1);
     expect(find.textContaining('24,000 ₫'),findsWidgets);
     await tester.tap(find.byKey(const ValueKey('pos-checkout-disabled')));
     await tester.pumpAndSettle();
