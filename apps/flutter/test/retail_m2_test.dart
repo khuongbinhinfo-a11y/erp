@@ -246,8 +246,12 @@ void main(){
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
     expect(find.textContaining('12,000 ₫'),findsWidgets);
-    await tester.tap(find.byKey(const ValueKey('pos-basket-basket-1')));
+    final firstBasket=find.byKey(const ValueKey('pos-basket-basket-1'));
+    await tester.ensureVisible(firstBasket);
     await tester.pumpAndSettle();
+    await tester.tap(firstBasket.hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(firstBasket).selected,isTrue);
     expect(find.textContaining('24,000 ₫'),findsWidgets);
     // Offline cold reopen: previously authorized cached settings/catalog and
     // the same scoped local register restore both drafts, not old quote facts.
@@ -262,9 +266,15 @@ void main(){
     expect(find.textContaining('24,000 ₫'),findsNothing);
     expect(tester.widget<FilledButton>(
       find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);
-    await tester.tap(find.byKey(const ValueKey('pos-basket-basket-2')));
+    // The tab strip is horizontally scrollable. On narrow screens a chip
+    // can exist in the tree while its center is clipped by the viewport.
+    final secondBasket=find.byKey(const ValueKey('pos-basket-basket-2'));
+    await tester.ensureVisible(secondBasket);
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('pos-basket-basket-2'))).selected,isTrue);
+    expect(secondBasket.hitTestable(),findsOneWidget);
+    await tester.tap(secondBasket.hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(secondBasket).selected,isTrue);
     expect(find.byKey(const ValueKey('pos-plus-0')),findsOneWidget);
     expect(tester.widget<FilledButton>(
       find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);

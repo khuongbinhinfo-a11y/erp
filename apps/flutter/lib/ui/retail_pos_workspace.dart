@@ -1031,8 +1031,13 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
           final count=selected?_lines.length:(basket['lines'] as List).length;
           return Padding(padding:const EdgeInsets.only(right:4),child:ChoiceChip(
             key:ValueKey('pos-basket-$id'),selected:selected,
+            showCheckmark:false,
+            padding:const EdgeInsets.symmetric(horizontal:4),
+            labelPadding:const EdgeInsets.symmetric(horizontal:6),
             label:Text('Giỏ $number · $count'),
-            onSelected:_canSwitchBasket&&!selected?(_)=>unawaited(_switchBasket(id:id)):null));
+            onSelected:_canSwitchBasket?(value){
+              if(value&&!selected)unawaited(_switchBasket(id:id));
+            }:null));
         }).toList()))),
       IconButton(key:const ValueKey('pos-basket-new'),tooltip:'Giỏ mới',
         onPressed:_canSwitchBasket&&rows.length<RetailCartRegister.maxBaskets
