@@ -345,8 +345,10 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   assert.deepEqual(financeRead.data.execution.collections,[]);
   assert.deepEqual(financeRead.data.execution.stops[0].lines,[]);
   assert.equal(financeRead.data.execution.stops[0].remaining,'2000');
-  assert.equal((await financeWrite('settle',{...laterBody,warehouseId:randomUUID()},
-   completed.stops[0].revision)).status,404,'canonical warehouse still validated');
+  const wrongWarehouse=await financeWrite('settle',{...laterBody,warehouseId:randomUUID()},
+   completed.stops[0].revision);
+  assert.equal(wrongWarehouse.status,409,'canonical warehouse still validated');
+  assert.equal(wrongWarehouse.data.error.code,'WAREHOUSE_INACTIVE_OR_WRONG_BRANCH');
   assert.equal((await financeWrite('settle',{...laterBody,orderId:randomUUID()},
    completed.stops[0].revision)).status,404,'order must belong to the closed trip');
   assert.equal((await financeWrite('collect',laterBody,completed.stops[0].revision)).status,403,

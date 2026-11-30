@@ -3594,7 +3594,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
           if(editable&&can('orders.update'))OutlinedButton(
             onPressed:_navigationLocked?null:()=>updateOrder(item),
             child:const Text('Sửa đơn')),
-          if(manual)_manualWorkflowButtons(item,execution,
+          _manualWorkflowButtons(item,execution,
             (action)=>_manualAction(item,action)),
           if(_canOpenWarehouse(item))OutlinedButton.icon(
             onPressed:_navigationLocked?null:()=>widget.onOpenWarehouse!(item),
@@ -3847,7 +3847,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                     erpSalesProgressText(item['paymentStatus'],'payment'),
                     Icons.account_balance_wallet_outlined),
                 ]),
-                if(manual)...[
+                if(manual||erpSalesDeliveryChoice(item)=='TRIP')...[
                   _manualWorkflowButtons(item,execution,(action){
                     Navigator.pop(ctx);
                     _manualAction(item,action);

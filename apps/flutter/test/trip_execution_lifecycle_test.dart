@@ -160,12 +160,12 @@ void main(){
    TripExecutionPanel(client:client,session:session,branchId:b,warehouseId:w,tripId:t)))));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('exec-stop-order')));await tester.pumpAndSettle();
-  expect(find.text('Thu tibfp'),findsOneWidget);
-  expect(find.text('Nhadp tra3'),findsNothing);
+  expect(find.text('Thu tiếp'),findsOneWidget);
+  expect(find.text('Nhập trả'),findsNothing);
   expect(find.byKey(const ValueKey('trip-complete')),findsNothing);
-  await tester.tap(find.text('Thu tibfp'));await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text('Ghi nhadn thf1c thu'));
-  await tester.tap(find.text('Ghi nhadn thf1c thu'));await tester.pumpAndSettle();
-  expect(posted,1);expect(find.text('Thu tibfp'),findsNothing);
+  await tester.tap(find.text('Thu tiếp'));await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Ghi nhận thực thu'));
+  await tester.tap(find.text('Ghi nhận thực thu'));await tester.pumpAndSettle();
+  expect(posted,1);expect(find.text('Thu tiếp'),findsNothing);
  });
 }
