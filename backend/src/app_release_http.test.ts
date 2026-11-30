@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {validateRelease,releaseTicket,validTicket,releaseConfig,ERP_ANDROID_PACKAGE,selectOwnerAndroidUatRelease} from "./app_release_http.ts";
 import {presignR2,presignReleaseRead} from "./r2_media_signer.ts";
 const signer="a".repeat(64);
@@ -105,4 +107,25 @@ test("T6-A v13 canary uses actual signed bytes; published updates remain availab
   assert.equal(validTicket("synthetic-ticket","other-session",uat,400,ticket,100),false);
   assert.equal(validTicket("synthetic-ticket","staff-session",active9,400,ticket,100),false);
   assert.equal(active9.versionCode,9,"canary never mutates global pointer");
+});
+
+test("v13 Worker regression executes in required backend CI against synthetic storage only",()=>{
+  const file=fileURLToPath(new URL("../../apps/flutter/platform/test_android_v13_download.mjs",import.meta.url));
+  const result=spawnSync(process.execPath,["--test",file],{encoding:"utf8",timeout:15000});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+});
+test("v13 Codespaces operator parses and denies CI, outside Codespaces and non-SHA requests before side effects",()=>{
+  const file=fileURLToPath(new URL("../scripts/android-v13-codespaces-release.sh",import.meta.url));
+  const syntax=spawnSync("bash",["-n",file],{encoding:"utf8",timeout:5000});
+  assert.equal(syntax.status,0,syntax.stderr);
+  for(const env of [
+    {CODESPACES:"false",CODESPACE_NAME:"",GITHUB_ACTIONS:"false"},
+    {CODESPACES:"true",CODESPACE_NAME:"synthetic-test",GITHUB_ACTIONS:"true"},
+  ]){
+    const result=spawnSync("bash",[file,"a".repeat(40)],{encoding:"utf8",timeout:5000,env:{...process.env,...env}});
+    assert.equal(result.status,1);assert.match(result.stderr,/ERP_V13_STOP CODESPACES_ONLY/);
+  }
+  const invalid=spawnSync("bash",[file,"main"],{encoding:"utf8",timeout:5000,
+    env:{...process.env,CODESPACES:"true",CODESPACE_NAME:"synthetic-test",GITHUB_ACTIONS:"false"}});
+  assert.equal(invalid.status,1);assert.match(invalid.stderr,/EXACT_APPROVED_SHA_REQUIRED/);
 });
