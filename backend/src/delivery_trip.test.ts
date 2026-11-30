@@ -30,10 +30,7 @@ test("T5-B trip planner: two orders, driver/vehicle, sequencing, idempotency, lo
   fixtureDirectory=mkdtempSync(join(tmpdir(),"erp-t5c-legacy-ci-"));
   for(const version of readdirSync(migrationDirectory)){
    if(/^\d{4}_[a-z0-9_]+\.sql$/.test(version)&&
-    version!=="0028_t5c_canonical_employee_driver.sql"&&
-    version!=="0029_iaa_employee_access.sql"&&
-    version!=="0030_t5d_trip_execution.sql"&&
-    version!=="0031_master_data_lifecycle.sql"){
+    Number(version.slice(0,4))<=27){
     copyFileSync(join(migrationDirectory,version),join(fixtureDirectory,version));
    }
   }
@@ -54,7 +51,8 @@ test("T5-B trip planner: two orders, driver/vehicle, sequencing, idempotency, lo
   const hiddenId=hidden.rows[0]!.id;
   assert.deepEqual((await applyMigrations(db,migrationDirectory)).applied,
     ["0028_t5c_canonical_employee_driver.sql","0029_iaa_employee_access.sql",
-    "0030_t5d_trip_execution.sql","0031_master_data_lifecycle.sql"]);
+    "0030_t5d_trip_execution.sql","0031_master_data_lifecycle.sql",
+    "0032_t5d_execution_lifecycle.sql"]);
   assert.equal((await applyMigrations(db,migrationDirectory)).skipped.length,32);
   assert.equal((await db.query(`SELECT count(*)::integer AS n FROM delivery_driver
     WHERE installation_id=$1 AND id=$2 AND employee_id IS NULL`,
