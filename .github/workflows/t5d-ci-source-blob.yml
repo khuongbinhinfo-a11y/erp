@@ -24,14 +24,14 @@ jobs:
           s=pathlib.Path('.github/workflows/ci.yml').read_text()
           needle='          node --check backend/scripts/md-0031-codespaces-migration.mjs\n'
           assert s.count(needle)==1
-          s=s.replace(needle,needle+'''          node --check backend/scripts/t5d-0032-codespaces-migration.mjs
-          if (cd backend && node --experimental-strip-types scripts/t5d-0032-codespaces-migration.mjs --check >/tmp/t5d-close-negative.log 2>&1); then
-            echo 'T5-D completion operator unexpectedly ran inside CI' >&2
-            exit 1
-          fi
-          ''')
-          s=s.replace('          \n','\n') if False else s
-          s=s.replace('          '+"           node --check backend/scripts/t3b-0024-codespaces-migration.mjs", "           node --check backend/scripts/t3b-0024-codespaces-migration.mjs")
+          lines = [
+            'node --check backend/scripts/t5d-0032-codespaces-migration.mjs',
+            'if (cd backend && node --experimental-strip-types scripts/t5d-0032-codespaces-migration.mjs --check >/tmp/t5d-close-negative.log 2>&1); then',
+            "  echo 'T5-D completion operator unexpectedly ran inside CI' >&2",
+            '  exit 1',
+            'fi',
+          ]
+          s=s.replace(needle,needle+''.join(' '*10+line+'\n' for line in lines))
           needle='SELECT count(*) FROM public.schema_migrations" | grep -qx 31'
           assert s.count(needle)==1
           s=s.replace(needle,'SELECT count(*) FROM public.schema_migrations" | grep -qx 32')
