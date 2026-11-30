@@ -22,9 +22,14 @@ PASS chỉ dựa trên log thật; [Master Plan V4](MASTER_PLAN.md) là lộ tr�
 | Offline | pre/post COMMIT, retry, stale price/stock, app restart, eviction, account switch, no fake ACK | T2 và mỗi mutation |
 | POS/Ordering/MCP | checkout nhanh, barcode/printer, canonical order, scoped portal và external source idempotency | T6–T8 |
 | Reports/performance | drilldown, ledger rebuild, CSV Việt hóa, đo tải đại diện 1000 đơn/ngày | T9 |
+| Production-only deployment | Cấm Preview/preview URL/preview env trên Vercel/Prisma/Cloudflare/Android/Windows/PWA; verify exact Production project/domain/SHA và thủ công/approval đúng scope; CI/PR là kiểm thử mã, không phải preview deploy | Mọi release |
+| Android APK + R2 | Signed APK nguyên signer/appId, versionCode tăng, SHA-256/bytes/source; R2 immutable full download readback; Worker Production GET/HEAD/Range, content-length/range, metadata signer/hash khớp; lỗi 401/403/503 fail-closed | Mỗi Android release |
+| Android OTA trong app | Android v trước đã cài → nút Cập nhật → authenticated latest/ticket/download (GET/Range) → tải/resume → kiểm hash/signer → installer → cài đè/mở lại; 2 tài khoản hợp lệ quản trị + nhân viên đều được cập nhật; giữ session/đơn đang nhập/offline intent | Mỗi Android release, máy thật |
+| latest.json activation | Chỉ promote sau owner approval + UAT thật + R2/backend/Worker PASS; immutable history + atomic CAS/ETag, latest.json cuối cùng; read-back R2/Worker/backend cùng v mới; pointer cũ hoặc app không nhận được = FAIL, không DONE | Mỗi Android release |
 | Operations | secrets audit, backup thật, restore cô lập, reconciliation, smoke, release SHA | Release |
 
 ## Quy trình
+**Release SOP 30/11:** [ANDROID_RELEASE_SOP.md](ANDROID_RELEASE_SOP.md) là gate Production-only và Android OTA end-to-end bắt buộc, ưu tiên hơn mô tả release thiếu trong tài liệu lịch sử. Không báo DONE khi chỉ có APK/R2/link/Worker, khi latest.json còn cũ, khi chỉ owner tải được hoặc chưa xác minh cập nhật trong app cho nhân viên hợp lệ. Agent điều phối đầy đủ, không nhờ owner debug/tải APK thủ công.
 Repo phụ branch/PR → exact final head CI PASS và Codex sạch → owner cho phép merge → read-back → sync scope sang repo chính, so sánh blob/tree, ghi rõ repo chính hết quota và mapping CI, không giả PASS. Docs-only không deploy. Vercel deploy thủ công; backend/migration Codespace exact SHA/target khi owner giao. Auto OFF. Không dùng lịch sử direct-main làm gate hiện hành.
 Backup CI: postgres-fresh-schema chạy bash backend/scripts/ci-backup-restore.sh ephemeral và kiểm restore schema/history/count/triggers. Không thay cho encrypted backup thật + read-back + isolated restore/reconciliation + owner approval production.
 Báo ĐÃ XÁC MINH / CHƯA XÁC MINH / BỊ BÁC BỎ, link SHA/log/môi trường; phân biệt CI/smoke/UAT; không đóng issue nếu acceptance chưa đạt.
