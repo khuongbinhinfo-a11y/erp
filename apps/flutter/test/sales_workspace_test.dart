@@ -26,6 +26,79 @@ IdentitySession loggedIn()=>IdentitySession(actorId:user,token:'local-test-token
   expiresAt:DateTime.now().add(const Duration(hours:1)),grants:rights);
 
 void main(){
+
+  testWidgets('Completed and debt stages keep distinct light/dark colors and filter membership',(tester)async{
+    const debtId='00000000-0000-4000-8000-000000000010';
+    const confirmedId='00000000-0000-4000-8000-000000000011';
+    Map<String,dynamic> fixture(String id,String number,String stock,String delivery,String payment)=>
+      {'id':id,'documentNo':number,'customerName':'Khách $number','total':'12000',
+       'status':'CONFIRMED','versionStatus':'CONFIRMED','revision':3,'deliveryChoice':'TRIP',
+       'fulfillmentStatus':stock,'deliveryStatus':delivery,'paymentStatus':payment};
+    final rows=[
+      fixture(order,'SO-20261130-000001','COMPLETED','DELIVERED','PAID'),
+      fixture(debtId,'SO-20261130-000002','COMPLETED','DELIVERED','PARTIAL'),
+      fixture(confirmedId,'SO-20261130-000003','NOT_ALLOCATED','NOT_DISPATCHED','NOT_DUE'),
+    ];
+    final session=loggedIn();
+    var writes=0;
+    final client=ErpIdentityClient(apiOrigin:'https://erp.example.test',
+      httpClient:MockClient((request)async{
+        if(request.method!='GET')writes++;
+        http.Response reply(Map<String,dynamic> data)=>http.Response(jsonEncode(data),200,
+          headers:const {'content-type':'application/json; charset=utf-8'});
+        if(request.url.path=='/v1/catalog/branches')
+          return reply({'items':[{'id':branch,'name':'Chi nhánh chính'}]});
+        if(request.url.path=='/v1/sales/orders')return reply({'items':rows});
+        if(request.url.path=='/v1/sales/orders/$order')
+          return reply({'order':{...rows.first,'lines':[],'history':[],
+            'subtotal':'12000','discountTotal':'0','taxTotal':'0'}});
+        return http.Response(jsonEncode({'error':{'code':'NOT_FOUND'}}),404);
+      }));
+    addTearDown(client.dispose);
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(1440,900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    Widget app(bool dark)=>MaterialApp(theme:erpTheme(touch:false,dark:dark),
+      home:Scaffold(body:SalesWorkspace(client:client,session:session)));
+    Finder stage(String id)=>find.byKey(ValueKey('sales-stage-$id'));
+    Text stageText(String id)=>tester.widget<Text>(find.descendant(
+      of:stage(id),matching:find.byType(Text)));
+    await tester.pumpWidget(app(false));
+    await tester.pumpAndSettle();
+    expect(stageText(order).data,'Hoàn thành');
+    expect(stageText(debtId).data,'Hoàn thành · Còn nợ');
+    expect(stageText(confirmedId).data,'Đã xác nhận');
+    final light=[for(final id in [order,debtId,confirmedId])stageText(id).style!.color];
+    expect(light.toSet().length,3);
+    await tester.pumpWidget(app(true));
+    await tester.pumpAndSettle();
+    final dark=[for(final id in [order,debtId,confirmedId])stageText(id).style!.color];
+    expect(dark.toSet().length,3);
+    for(var i=0;i<light.length;i++){expect(dark[i],isNot(light[i]));}
+    await tester.tap(find.byKey(const ValueKey('sales-order-row-'+order)));
+    await tester.pumpAndSettle();
+    expect(find.text('Đơn: Hoàn thành'),findsOneWidget);
+    expect(find.descendant(of:find.byKey(const ValueKey('sales-preview-full')),
+      matching:find.text('In')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sales-status-filter-all')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hoàn thành').last);
+    await tester.pumpAndSettle();
+    expect(stage(order),findsOneWidget);
+    expect(stage(debtId),findsNothing);
+    expect(stage(confirmedId),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sales-status-filter-completed')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Còn nợ').last);
+    await tester.pumpAndSettle();
+    expect(stage(order),findsNothing);
+    expect(stage(debtId),findsOneWidget);
+    expect(stage(confirmedId),findsNothing);
+    expect(writes,0);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('Desktop preview refreshes from canonical order after confirm, never mutates on select', (tester)async{
     var writes=0,details=0,confirmed=false;
     const previewWarehouse='00000000-0000-4000-8000-000000000009';
