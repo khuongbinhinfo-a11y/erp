@@ -17,22 +17,22 @@ type Release={
 type Config={r2:R2Config|null;readOrigin:string|null;signer:string;ticketKey:string};
 const RELEASE_READ_ORIGIN="https://erp-android-download.gustavjung24.workers.dev";
 const PINNED_SIGNER="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
-// Exact signed ORDER-UX v12 from run 46397491540; immutable R2 full readback verified.
+// Exact signed T6-A v13 from run 46450389009; R2 full-byte readback run 46451909752.
 // Pre-promotion device UAT uses the existing authenticated PRIMARY_OWNER route.
-// At global version >= 12 the same published release is served to every valid user.
-const OWNER_UAT_V12:Release={
-  schema:1,versionCode:12,versionName:"0.12.0",packageName:ERP_ANDROID_PACKAGE,
-  sha256:"240fcc5adfe40d4caac50cfeaf1e78b308847785cc10e246d0f73a7c5f7957c7",
-  signerSha256:PINNED_SIGNER,size:66523826,objectKey:"releases/12/erp-12.apk",
-  sourceSha:"c96bf9a24a4ddb381a0a8cfd348f40df0e995f04",
-  releasedAt:"2026-11-30T10:16:27Z",
-  notes:"ERP Android 0.12.0 — trạng thái đơn hàng và nút thao tác gọn",
+// At global version >= 13 the same published release is served to every valid user.
+const OWNER_UAT_V13:Release={
+  schema:1,versionCode:13,versionName:"0.13.0",packageName:ERP_ANDROID_PACKAGE,
+  sha256:"0f049d1295d86c95dcd40c496f1b447180e839315e6b4b00044d31449acc4e23",
+  signerSha256:PINNED_SIGNER,size:66736822,objectKey:"releases/13/erp-13.apk",
+  sourceSha:"58a6ac077cc94c558e03ac6f057748124448445c",
+  releasedAt:"2026-11-30T15:34:56.306Z",
+  notes:"ERP Android 0.13.0 — POS nhiều giỏ, quét nhanh, giá và tồn trước khi thêm hàng",
 };
 export function selectOwnerAndroidUatRelease(current:Release|null,isPrimaryOwner:boolean):Release|null{
-  if(!isPrimaryOwner||!current||![9,10,11].includes(current.versionCode)||
+  if(!isPrimaryOwner||!current||![9,10,11,12].includes(current.versionCode)||
      current.packageName!==ERP_ANDROID_PACKAGE||current.signerSha256!==PINNED_SIGNER)
     return current;
-  return OWNER_UAT_V12;
+  return OWNER_UAT_V13;
 }
 function releaseRead(config:Config,method:"GET"|"HEAD",key:string):string{
   // Even the read-only Worker fallback is restricted to immutable release keys.
