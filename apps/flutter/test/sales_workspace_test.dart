@@ -120,6 +120,9 @@ void main(){
       reason:'Refresh detail after mutation while user navigation is locked');
     expect(find.text('Đơn: Đã xác nhận'),findsOneWidget);
     expect(find.text('Đơn: Đang lập'),findsNothing);
+    for(final label in ['Xuất','Nhập Trả','Hoàn Thành','Thu','Thu Đủ']){
+      expect(find.text(label),findsOneWidget);
+    }
   });
 
   testWidgets('T1 modern order saves canonical walk-in and pickup context', (tester)async{

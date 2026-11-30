@@ -47,4 +47,47 @@ void main(){
     expect(erpSalesCanHold(order),isFalse);
     expect(erpSalesMatchesFilter(order,'cancelled'),isTrue);
   });
+  test('aggregate labels use canonical independent facts, never payment guesses',(){
+    final row=<String,dynamic>{
+      'status':'CONFIRMED','versionStatus':'CONFIRMED','deliveryChoice':'MANUAL',
+      'fulfillmentStatus':'NOT_ALLOCATED','deliveryStatus':'NOT_DISPATCHED','paymentStatus':'NOT_DUE',
+    };
+    expect(erpSalesStage(row),ErpSalesStage.confirmed);
+    expect(erpSalesMatchesFilter(row,'confirmed'),isTrue);
+    row['fulfillmentStatus']='PARTIAL';
+    expect(erpSalesStage(row),ErpSalesStage.warehouse);
+    row['fulfillmentStatus']='COMPLETED';
+    expect(erpSalesStage(row),ErpSalesStage.issued);
+    expect(erpSalesMatchesFilter(row,'confirmed'),isFalse);
+    row['deliveryStatus']='DELIVERED';
+    row['paymentStatus']='PARTIAL';
+    expect(erpSalesStageText(erpSalesStage(row)),'Hoàn thành · Còn nợ');
+    expect(erpSalesProgressText('PARTIAL','payment'),'Còn nợ');
+    expect(erpSalesMatchesFilter(row,'debt'),isTrue);
+    expect(erpSalesMatchesFilter(row,'completed'),isFalse);
+    row['paymentStatus']='PAID';
+    expect(erpSalesStage(row),ErpSalesStage.completed);
+    expect(erpSalesMatchesFilter(row,'completed'),isTrue);
+    expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+    expect(erpSalesMatchesFilter(row,'payment'),isFalse);
+    row['deliveryStatus']='PARTIAL';
+    expect(erpSalesStage(row),ErpSalesStage.completed); // manual terminal after return
+    row['deliveryChoice']='TRIP';
+    expect(erpSalesStage(row),ErpSalesStage.partialDelivery); // paid so far, not necessarily closed
+    expect(erpSalesMatchesFilter(row,'completed'),isFalse);
+    row['paymentStatus']='PARTIAL';
+    expect(erpSalesStage(row),ErpSalesStage.partialDeliveryDebt);
+    expect(erpSalesMatchesFilter(row,'debt'),isTrue);
+    row['deliveryStatus']='RETURNED';
+    expect(erpSalesStage(row),ErpSalesStage.returned);
+    row['versionStatus']='DRAFT';
+    expect(erpSalesStage(row),ErpSalesStage.adjusting);
+    row['status']='CANCELLED';
+    expect(erpSalesStage(row),ErpSalesStage.cancelled);
+    expect(erpSalesMatchesFilter(row,'completed'),isFalse);
+    expect(erpSalesMatchesFilter(row,'debt'),isFalse);
+    row['status']='CONFIRMED';row['versionStatus']='CONFIRMED';
+    row.remove('deliveryStatus');
+    expect(erpSalesStage(row),ErpSalesStage.unknown);
+  });
 }

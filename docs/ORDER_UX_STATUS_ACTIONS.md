@@ -1,0 +1,8 @@
+# ORDER-UX — trạng thái đơn hàng và nút ngắn
+
+Baseline auxiliary main `d8d31dadcdf574481dc363e51ff7fd6c84027d46`.
+P1: sales_workspace.dart:253–256 previously read only order confirmation, while sales_http.ts:592–661 provides independent inventory/delivery/payment facts. Manual completion and trip attempts update those fields separately. PARTIAL payment includes zero collected, so "Còn nợ" is truthful. A paid partial TRIP may still have goods on the vehicle (delivery_execution.ts:100–129, 270–319); never claim completion or departure from these three codes alone.
+
+Scope: pure Flutter projection, theme-aware compact status chips, completed/debt filters, six short buttons (preserve button sizes, action guards, print document and RBAC). Direct In refetches canonical detail and applies existing print eligibility; full detail stays available. Confirmed filter excludes progressed/terminal orders. Existing loaded-page filtering behavior retained; no migration or backend business change. TRIP partial does not claim terminal closure without closure evidence; "Đã xuất" is shown until server delivery facts change, not guessed "Đang giao".
+
+Acceptance: draft/amend/cancel precedence, manual completion + debt/paid, full trip completion + debt/paid, partial trip remains partial, returned and unknown, filter membership, exact labels, dark/light readable colors, Android/Web/Windows layouts, print and bulk operations retain scope. No preview deploy. Release per ANDROID_RELEASE_SOP.md: exact-head CI/Codex, merge/sync, Production Vercel, next signed Android build + R2 full readback + Worker/backend compatibility + latest promoted last and real in-app UAT. Existing v11 release and migration 0032 are separate pending gates; do not overwrite or skip them.

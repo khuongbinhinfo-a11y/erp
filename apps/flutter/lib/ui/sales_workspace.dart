@@ -250,10 +250,33 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
   bool can(String permission)=>widget.session.grants.any(
     (g)=>g.permission==permission&&g.branchId==branchId);
   String money(dynamic value)=>erpGroupedVndText(value);
-  String stateOf(Map<String,dynamic> row){
-    if(row['status']=='CANCELLED')return 'Đã hủy';
-    if(row['versionStatus']=='DRAFT'&&row['status']=='CONFIRMED')return 'Đang điều chỉnh';
-    return row['status']=='CONFIRMED'?'Đã xác nhận':'Đang lập';
+  String stateOf(Map<String,dynamic> row)=>erpSalesStageText(erpSalesStage(row));
+  Color _stageInk(BuildContext context,Map<String,dynamic> row){
+    final dark=Theme.of(context).brightness==Brightness.dark;
+    return switch(erpSalesStage(row)){
+      ErpSalesStage.confirmed=>dark?const Color(0xFF93C5FD):const Color(0xFF1D4ED8),
+      ErpSalesStage.allocated||ErpSalesStage.warehouse||ErpSalesStage.issued=>
+        dark?const Color(0xFFD8B4FE):const Color(0xFF7E22CE),
+      ErpSalesStage.partialDelivery||ErpSalesStage.delivered=>
+        dark?const Color(0xFF67E8F9):const Color(0xFF0E7490),
+      ErpSalesStage.debt||ErpSalesStage.partialDeliveryDebt||ErpSalesStage.adjusting=>
+        dark?const Color(0xFFFCD34D):const Color(0xFF92400E),
+      ErpSalesStage.completed=>dark?const Color(0xFF86EFAC):const Color(0xFF166534),
+      ErpSalesStage.returned=>dark?const Color(0xFFF0BA93):const Color(0xFF78350F),
+      ErpSalesStage.cancelled=>ErpPalette.of(context).danger,
+      _=>ErpPalette.of(context).muted,
+    };
+  }
+  Widget _stageChip(BuildContext context,Map<String,dynamic> row,{double fontSize=10,
+      double verticalPadding=3}){
+    final color=_stageInk(context,row),label=stateOf(row);
+    return Tooltip(message:label,child:Container(
+      key:ValueKey('sales-stage-${row['id']}'),
+      padding:EdgeInsets.symmetric(horizontal:7,vertical:verticalPadding),
+      decoration:BoxDecoration(color:color.withValues(alpha:.12),
+        borderRadius:BorderRadius.circular(4)),
+      child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
+        style:TextStyle(fontSize:fontSize,color:color,fontWeight:FontWeight.w700))));
   }
   void inform(String text,{bool error=false}){
     if(mounted)ErpToast.show(context,text,isError:error);
@@ -3252,15 +3275,15 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
         'Chưa đủ điều kiện, quyền thao tác hoặc dữ liệu máy chủ.',child:button);
     }
     return Wrap(spacing:7,runSpacing:7,children:[
-      actionButton('issue','Xuất kho',Icons.inventory_2_outlined,
+      actionButton('issue','Xuất',Icons.inventory_2_outlined,
         !done&&_manualAllowed('issue',order)),
-      actionButton('return','Nhập trả hàng thiếu',Icons.assignment_return_outlined,
+      actionButton('return','Nhập Trả',Icons.assignment_return_outlined,
         !done&&hasIssued&&_manualAllowed('return',order)),
-      actionButton('complete','Hoàn thành giao',Icons.task_alt_outlined,
+      actionButton('complete','Hoàn Thành',Icons.task_alt_outlined,
         !done&&hasIssued&&_manualAllowed('complete',order),primary:true),
-      actionButton('payment','Thu một phần / ghi nợ',Icons.payments_outlined,
+      actionButton('payment','Thu',Icons.payments_outlined,
         done&&due>BigInt.zero&&_manualAllowed('payment',order)),
-      actionButton('fullPayment','Thu đủ',Icons.price_check_outlined,
+      actionButton('fullPayment','Thu Đủ',Icons.price_check_outlined,
         done&&due>BigInt.zero&&_manualAllowed('fullPayment',order),primary:true),
     ]);
   }
@@ -3533,7 +3556,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
     final lines=item['lines'] is List?item['lines'] as List:const [];
     final editable=item['status']!='CANCELLED'&&item['versionStatus']=='DRAFT';
     const modes={'MANUAL':'Giao thủ công','TRIP':'Giao theo chuyến','PICKUP':'Khách lấy'};
-    Widget progress(String heading,String value,IconData icon)=>Container(
+    Widget progress(String heading,String value,IconData icon,{Color? statusColor})=>Container(
       padding:const EdgeInsets.symmetric(horizontal:9,vertical:9),
       decoration:BoxDecoration(color:p.surface,
         border:Border.all(color:p.border),borderRadius:BorderRadius.circular(5)),
@@ -3545,7 +3568,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
             fontWeight:FontWeight.w700)),
           const SizedBox(height:3),
           Text(value,maxLines:2,overflow:TextOverflow.ellipsis,
-            style:TextStyle(fontSize:12,color:p.ink,fontWeight:FontWeight.w700)),
+            style:TextStyle(fontSize:12,color:statusColor??p.ink,fontWeight:FontWeight.w700)),
         ])),
       ]));
     Widget column(String value,int flex,{bool right=false,bool bold=false,bool caption=false})=>
@@ -3580,6 +3603,9 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
           Text(money(item['total']),style:TextStyle(fontSize:17,
             fontWeight:FontWeight.w800,color:p.primary)),
         ]),
+        if(erpBulkPrintEligible(item))IconButton(tooltip:'Chi tiết đơn hàng',
+          onPressed:_navigationLocked?null:()=>openOrder(item),
+          icon:const Icon(Icons.open_in_new,size:18)),
         IconButton(tooltip:'Bỏ chọn đơn',onPressed:(){
           setState((){_selectionGeneration++;_selectedOrderId=null;
             _previewOrder=null;_previewError=null;});
@@ -3609,9 +3635,10 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
             onPressed:_navigationLocked?null:()=>action(item,'confirm'),
             child:const Text('Xác nhận')),
           OutlinedButton.icon(key:const ValueKey('sales-preview-full'),
-            onPressed:_navigationLocked?null:()=>openOrder(item),
-            icon:const Icon(Icons.print_outlined,size:15),
-            label:const Text('Chi tiết / In')),
+            onPressed:_navigationLocked?null:()=>openOrder(item,
+              quick:erpBulkPrintEligible(item)?'print':null),
+            icon:Icon(erpBulkPrintEligible(item)?Icons.print_outlined:Icons.open_in_new,size:15),
+            label:Text(erpBulkPrintEligible(item)?'In':'Chi tiết')),
         ])),
       Divider(height:1,color:p.border),
       Expanded(child:ListView(padding:const EdgeInsets.fromLTRB(14,12,14,16),
@@ -3621,7 +3648,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
             final w=(bounds.maxWidth-(count-1)*8)/count;
             return Wrap(spacing:8,runSpacing:8,children:[
               SizedBox(width:w,child:progress('ĐƠN HÀNG','Đơn: '+stateOf(item),
-                Icons.receipt_long_outlined)),
+                Icons.receipt_long_outlined,statusColor:_stageInk(ctx,item))),
               SizedBox(width:w,child:progress('XUẤT KHO',
                 erpSalesProgressText(item['fulfillmentStatus'],'warehouse'),
                 Icons.inventory_2_outlined)),
@@ -3777,6 +3804,12 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
     on ErpApiError catch(e){inform(e.message,error:true);return;}
     catch(_){inform('Không mở được đơn hàng.',error:true);return;}
     if(!_sameScope(token,branch)||_navigationLocked)return;
+    if(quick=='print'){
+      if(!erpBulkPrintEligible(item)){
+        inform('Chỉ in đơn hàng đã xác nhận.',error:true);return;
+      }
+      await _printOrder(item);return;
+    }
     if(quick=='copy'&&can('orders.create')){await createOrder(source:item);return;}
     if(quick=='edit'&&item['versionStatus']=='DRAFT'&&item['status']!='CANCELLED'&&can('orders.update')){
       await updateOrder(item);return;
@@ -3789,7 +3822,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
       context:context,client:widget.client,session:widget.session,
       order:item,branchId:branch):null;
     if(!_sameScope(token,branch)||_navigationLocked)return;
-    Widget statusInfo(BuildContext context,String title,String value,IconData icon)=>Container(
+    Widget statusInfo(BuildContext context,String title,String value,IconData icon,{Color? statusColor})=>Container(
       width:195,padding:const EdgeInsets.all(12),
       decoration:BoxDecoration(
         border:Border(bottom:BorderSide(color:ErpPalette.of(context).border))),
@@ -3799,7 +3832,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
             style:TextStyle(fontSize:12,color:ErpPalette.of(context).muted)))]),
         const SizedBox(height:5),
         Text(value,style:TextStyle(fontWeight:FontWeight.w700,
-          color:ErpPalette.of(context).ink)),
+          color:statusColor??ErpPalette.of(context).ink)),
       ]),
     );
     await showDialog<void>(context:context,builder:(ctx){
@@ -3836,7 +3869,8 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                   color:ErpPalette.of(ctx).ink,fontWeight:FontWeight.w800,fontSize:17)),
                 const SizedBox(height:10),
                 Wrap(spacing:8,runSpacing:8,children:[
-                  statusInfo(ctx,'Thương mại',stateOf(item),Icons.assignment_turned_in_outlined),
+                  statusInfo(ctx,'Đơn hàng',stateOf(item),Icons.assignment_turned_in_outlined,
+                    statusColor:_stageInk(ctx,item)),
                   statusInfo(ctx,'Kho',
                     erpSalesProgressText(item['fulfillmentStatus'],'warehouse'),
                     Icons.inventory_2_outlined),
@@ -3988,7 +4022,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                   if(item['status']=='CONFIRMED'&&item['versionStatus']=='CONFIRMED'&&item['documentNo'] is String)
                     OutlinedButton.icon(key:const ValueKey('sales-print-order'),
                       onPressed:()=>_sameScope(token,branch)?_printOrder(item):Future<void>.value(),
-                      icon:const Icon(Icons.print_outlined,size:16),label:const Text('In phiếu xuất kho')),
+                      icon:const Icon(Icons.print_outlined,size:16),label:const Text('In')),
                   if(can('orders.create'))
                     OutlinedButton.icon(key:const ValueKey('sales-copy-order'),
                       onPressed:(){if(!_sameScope(token,branch)||_navigationLocked)return;
@@ -4129,6 +4163,8 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                 DropdownMenuItem(value:'warehouse',child:Text('Chờ xử lý kho')),
                 DropdownMenuItem(value:'delivery',child:Text('Chờ giao hàng')),
                 DropdownMenuItem(value:'payment',child:Text('Chờ thu tiền')),
+                DropdownMenuItem(value:'debt',child:Text('Còn nợ')),
+                DropdownMenuItem(value:'completed',child:Text('Hoàn thành')),
                 DropdownMenuItem(value:'cancelled',child:Text('Đã hủy'))],
               onChanged:(value){if(value!=null)setState(()=>_orderFilter=value);})),
             if(!retail)SizedBox(width:compact?bounds.maxWidth:144,child:DropdownButtonFormField<String>(
@@ -4144,7 +4180,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
               decoration:const InputDecoration(labelText:'Thu tiền',isDense:true),
               items:const [DropdownMenuItem(value:'all',child:Text('Tất cả')),
                 DropdownMenuItem(value:'NOT_DUE',child:Text('Chưa phát sinh phải thu')),
-                DropdownMenuItem(value:'PARTIAL',child:Text('Thu một phần')),
+                DropdownMenuItem(value:'PARTIAL',child:Text('Còn nợ')),
                 DropdownMenuItem(value:'PAID',child:Text('Đã thu'))],
               onChanged:(value){if(value!=null)setState(()=>_paymentFilter=value);})),
             if(!retail)IconButton(onPressed:loading?null:reload,tooltip:'Làm mới',icon:const Icon(Icons.refresh)),
@@ -4178,19 +4214,19 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
               OutlinedButton.icon(key:const ValueKey('sales-bulk-issue'),
                 onPressed:_navigationLocked||_selectedBulkOrders.isEmpty?null:()=>_batchManual('issue'),
                 icon:const Icon(Icons.inventory_2_outlined,size:16),
-                label:const Text('Xuất kho')),
+                label:const Text('Xuất')),
               OutlinedButton.icon(key:const ValueKey('sales-bulk-complete'),
                 onPressed:_navigationLocked||_selectedBulkOrders.isEmpty?null:()=>_batchManual('complete'),
                 icon:const Icon(Icons.task_alt_outlined,size:16),
-                label:const Text('Hoàn thành')),
+                label:const Text('Hoàn Thành')),
               FilledButton.icon(key:const ValueKey('sales-bulk-payment'),
                 onPressed:_navigationLocked||_selectedBulkOrders.isEmpty?null:()=>_batchManual('payment'),
                 icon:const Icon(Icons.payments_outlined,size:16),
-                label:const Text('Thu đủ')),
+                label:const Text('Thu Đủ')),
               OutlinedButton.icon(key:const ValueKey('sales-bulk-print'),
                 onPressed:_navigationLocked||_selectedBulkOrders.isEmpty?null:_printSelectedOrders,
                 icon:const Icon(Icons.print_outlined,size:16),
-                label:const Text('In phiếu xuất kho')),
+                label:const Text('In')),
             ]),
             const Padding(padding:EdgeInsets.only(top:7),
               child:Text('Thao tác theo từng đơn, đối soát kết quả riêng. Xuất kho yêu cầu chọn số lượng và nguồn hàng thực tế cho từng đơn; không tự xuất thiếu.',
@@ -4225,8 +4261,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                       style:TextStyle(fontWeight:FontWeight.w700,color:ErpPalette.of(context).ink)),
                     Text((o['customerName']??'').toString(),maxLines:1,
                       overflow:TextOverflow.ellipsis),
-                    Text(stateOf(o)+' · '+erpSalesProgressText(o['fulfillmentStatus'],'warehouse'),style:TextStyle(
-                      color:ErpPalette.of(context).muted,fontSize:12)),
+                    _stageChip(context,o,fontSize:12,verticalPadding:0),
                   ])),
                   const SizedBox(width:10),
                   Text(money(o['total']),style:TextStyle(
@@ -4280,12 +4315,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                                 maxLines:1,overflow:TextOverflow.ellipsis,
                                 style:TextStyle(color:ErpPalette.of(ctx).muted,fontSize:11))),
                               const SizedBox(width:6),
-                              Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:3),
-                                decoration:BoxDecoration(color:ErpPalette.of(ctx).mint,
-                                  border:Border.all(color:ErpPalette.of(ctx).border),
-                                  borderRadius:BorderRadius.circular(4)),
-                                child:Text(stateOf(o),style:TextStyle(fontSize:10,
-                                  color:ErpPalette.of(ctx).ink,fontWeight:FontWeight.w700))),
+                              Flexible(flex:2,child:_stageChip(ctx,o)),
                             ]),
                           ]),
                         ),
@@ -4330,7 +4360,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
                   style:TextStyle(fontSize:11,color:ErpPalette.of(context).muted)),
               ]))),
             DataCell(Text(money(o['total']),style:const TextStyle(fontWeight:FontWeight.w700))),
-            DataCell(Text(stateOf(o))),
+            DataCell(_stageChip(context,o,fontSize:12)),
             DataCell(Text(erpSalesProgressText(o['fulfillmentStatus'],'warehouse'))),
             DataCell(Text(erpSalesProgressText(o['deliveryStatus'],'delivery'))),
             DataCell(Text(erpSalesProgressText(o['paymentStatus'],'payment'))),
@@ -4338,7 +4368,7 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
               TextButton(onPressed:_navigationLocked?null:()=>openOrder(o),child:const Text('Chi tiết')),
               PopupMenuButton<String>(enabled:!_navigationLocked,tooltip:'Thao tác đơn hàng',
                 onSelected:(value)=>openOrder(o,quick:value),itemBuilder:(context)=>[
-                  const PopupMenuItem(value:'detail',child:Text('Xem / In đơn')),
+                  if(erpBulkPrintEligible(o))const PopupMenuItem(value:'print',child:Text('In')),
                   if(can('orders.create'))const PopupMenuItem(value:'copy',child:Text('Sao chép')),
                   if(o['status']!='CANCELLED'&&o['versionStatus']=='DRAFT'&&can('orders.update'))
                     const PopupMenuItem(value:'edit',child:Text('Sửa đơn')),
