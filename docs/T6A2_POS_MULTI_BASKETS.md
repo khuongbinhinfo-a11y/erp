@@ -1,0 +1,13 @@
+# T6-A2 — Giỏ POS nhiều phiên trên thiết bị
+
+Baseline phụ eee0744d8e83f5ecf7e1eb5df0191bc204adfd14, chính cea3e0d4d3cd96769636dfc51063cd832d79c3b9, tree 1b1d97e3e86d989427df8c2d28addc71ff765f15. T6-A1 PR #141 CI 7/7 và Codex clean, merge/sync #104.
+
+| Nguồn baseline | Quyết định | Regression |
+|---|---|---|
+| local_store.dart:35–73 và retail_pos_workspace.dart:207–261 | CONSOLIDATE: một register CAS theo installation/actor/branch/warehouse, tối đa 12 giỏ, ID tăng không tái sử dụng; mỗi giỏ có khách, bảng giá, dòng hàng. Không lưu giá đã xác minh, token hoặc ledger. | retail_cart_register_test.dart: restart, isolation, cap, discard, CAS stale tab |
+| retail_pos_workspace.dart:435–506 | CONSOLIDATE: checkout key/body và basket ID cùng record; PAID ACK loại đúng giỏ và retire command cùng CAS; CANCELED giữ giỏ; lost ACK readback; không phát sinh key mới. Giữ canonical backend recovery/checkout/cancel. | unit test stale tab, exact intent, canceled, paid, lost ACK, legacy pending |
+| retail-pos-cart/current v1 | COPY/ADAPT local-only, schema 2; draft cũ không có context thì yêu cầu chọn khách/bảng giá và quote lại. Legacy pending giữ nguyên key/body; nếu draft khác intent thì tách giỏ phục hồi và giữ draft chưa xác minh riêng. Reuse old command key as permanent fence against old version checkout on the same local store. Older tabs must reload/upgrade; cannot silently post against migrated record. | legacy draft/pending/mismatch regression |
+| UI POS T6-A1 | KEEP catalog/photo/scan/coalesced quote/shift/receipt; add compact horizontally scrolling basket tabs, new/discard (confirm nonempty), customer/price per cart, wait save before switch, re-quote, stale storage conflict fails closed. | widget tests and responsive device widths |
+| localSalesEntrySettings | REUSE cached authorized settings, restore while offline when scoped catalog/settings cache available; no offline settlement; device cache eviction or expired settings not equivalent to durable server storage. | restart/offline widget regression |
+
+No PostgreSQL migration, backend API/ledger or server contract change. Local schema migration only. One unresolved checkout per scope freezes basket switching and payment until server reconciliation. Multi-tab conflicting unsaved edits stay visible, explicit retry or confirmed reload; no automatic overwrite. No claim of device UAT. T6-A3 (keyboard shortcuts, server price/stock before add and customer/SKU pagination) separate. Production-only SOP, T5-D global OTA v12 gate remains outstanding. Old draft already left behind by a pre-v2 checkout cannot be proven unpaid; legacy draft has no automatic quote context.

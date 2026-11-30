@@ -64,6 +64,7 @@ void main(){
     final calls=<String>[];
     Completer<void>? firstScan;
     int exactScans=0;
+    var offline=false;
      var guestPrepares=0;
     final session=IdentitySession(actorId:customer,token:'mock-token',
       installationId:'test-installation',
@@ -81,6 +82,7 @@ void main(){
         http.Response reply(Map<String,dynamic> value,[int code=200])=>
           http.Response(jsonEncode(value),code,
             headers:{'content-type':'application/json; charset=utf-8'});
+        if(offline)return reply({'error':{'code':'OFFLINE','message':'Mất mạng'}},503);
         switch(request.url.path){
           case '/v1/pos/shifts/current':
             return reply({'shift':{'id':'00000000-0000-4000-8000-000000000011',
@@ -235,5 +237,48 @@ void main(){
       expect(find.byKey(const ValueKey('pos-cart')),findsOneWidget);
       expect(tester.takeException(),isNull,reason:'POS width $width');
     }
+    // Two baskets have independent draft lines, and a switch re-quotes.
+    await tester.tap(find.byKey(const ValueKey('pos-basket-new')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('pos-basket-basket-2'))).selected,isTrue);
+    expect(find.byKey(const ValueKey('pos-cart')),findsNothing);
+    await tester.enterText(search,'8931234567890');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('12,000 ₫'),findsWidgets);
+    final firstBasket=find.byKey(const ValueKey('pos-basket-basket-1'));
+    await tester.ensureVisible(firstBasket);
+    await tester.pumpAndSettle();
+    await tester.tap(firstBasket.hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(firstBasket).selected,isTrue);
+    expect(find.textContaining('24,000 ₫'),findsWidgets);
+    // Offline cold reopen: previously authorized cached settings/catalog and
+    // the same scoped local register restore both drafts, not old quote facts.
+    offline=true;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(MaterialApp(theme:erpTheme(touch:true,dark:true),
+      home:Scaffold(body:RetailPosWorkspace(client:client,session:session))));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('pos-basket-basket-1'))).selected,isTrue);
+    expect(find.byKey(const ValueKey('pos-plus-0')),findsOneWidget);
+    expect(find.textContaining('24,000 ₫'),findsNothing);
+    expect(tester.widget<FilledButton>(
+      find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);
+    // The tab strip is horizontally scrollable. On narrow screens a chip
+    // can exist in the tree while its center is clipped by the viewport.
+    final secondBasket=find.byKey(const ValueKey('pos-basket-basket-2'));
+    await tester.ensureVisible(secondBasket);
+    await tester.pumpAndSettle();
+    expect(secondBasket.hitTestable(),findsOneWidget);
+    await tester.tap(secondBasket.hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(secondBasket).selected,isTrue);
+    expect(find.byKey(const ValueKey('pos-plus-0')),findsOneWidget);
+    expect(tester.widget<FilledButton>(
+      find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);
+    expect(calls.where((x)=>x.contains('/v1/pos/checkouts')),isEmpty);
+    expect(tester.takeException(),isNull);
   });
 }
