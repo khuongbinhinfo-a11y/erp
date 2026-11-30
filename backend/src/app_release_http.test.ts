@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {validateRelease,releaseTicket,validTicket,releaseConfig,ERP_ANDROID_PACKAGE} from "./app_release_http.ts";
+import {validateRelease,releaseTicket,validTicket,releaseConfig,ERP_ANDROID_PACKAGE,selectOwnerAndroidUatRelease} from "./app_release_http.ts";
 import {presignR2,presignReleaseRead} from "./r2_media_signer.ts";
 const signer="a".repeat(64);
 const release={schema:1,versionCode:1,versionName:"1.0.0",packageName:ERP_ANDROID_PACKAGE,
@@ -58,4 +58,32 @@ test("Compute deployment has no mandatory Android release secret bindings before
   assert.match(moduleCode,/envSecret\("ERP_POSTGRES_URL"\)/);
   assert.match(moduleCode,/envSecret\("ERP_R2_SECRET_ACCESS_KEY"\)/);
   assert.equal(releaseConfig({}),null);
+});
+
+test("v10 in-app UAT appears only to authenticated PRIMARY_OWNER while global latest is v9",()=>{
+  const erpSigner="545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028";
+  const active9={schema:1 as const,versionCode:9,versionName:"0.9.0",
+    packageName:ERP_ANDROID_PACKAGE,signerSha256:erpSigner,
+    sha256:"282af6cd980ee185fe58b291e431559e3ab7ca13e1e6fd215560138a71d9a317",
+    size:66343582,objectKey:"releases/9/erp-9.apk",
+    sourceSha:"ac65f22832d72579bdbe95c851091264c8cc2af2",
+    releasedAt:"2026-11-29T11:20:36.819Z",notes:"APK 0.9.0"};
+  assert.ok(validateRelease(active9,erpSigner));
+  // Non-owner must never receive the v10 candidate.
+  assert.strictEqual(selectOwnerAndroidUatRelease(active9,false),active9);
+  assert.equal(selectOwnerAndroidUatRelease(null,true),null);
+  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,versionCode:8},true).versionCode,8);
+  assert.strictEqual(selectOwnerAndroidUatRelease({...active9,signerSha256:"f".repeat(64)},true).versionCode,9);
+  const uat=selectOwnerAndroidUatRelease(active9,true)!;
+  assert.equal(uat.versionCode,10);
+  assert.equal(uat.versionName,"0.10.0");
+  assert.equal(uat.objectKey,"releases/10/erp-10.apk");
+  assert.equal(uat.size,66507422);
+  assert.equal(uat.sha256,"3d2534aeaeaa7039301d4765fc9f7200046522d2ce5e7ffe8b9b6c13578bfc25");
+  assert.equal(uat.signerSha256,erpSigner);
+  assert.equal(uat.sourceSha,"849004502a026243c5570373b91c9f9881abba87");
+  assert.ok(validateRelease(uat,erpSigner));
+  assert.strictEqual(selectOwnerAndroidUatRelease(uat,true),uat);
+  // The globally active R2 pointer remains v9 until protected publisher and UAT PASS.
+  assert.equal(active9.versionCode,9);
 });
