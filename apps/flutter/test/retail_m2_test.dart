@@ -255,7 +255,7 @@ void main(){
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     await tester.pumpWidget(MaterialApp(theme:erpTheme(touch:true,dark:true),
-      home:RetailPosWorkspace(client:client,session:session)));
+      home:Scaffold(body:RetailPosWorkspace(client:client,session:session))));
     await tester.pumpAndSettle();
     expect(tester.widget<ChoiceChip>(find.byKey(const ValueKey('pos-basket-basket-1'))).selected,isTrue);
     expect(find.byKey(const ValueKey('pos-plus-0')),findsOneWidget);
