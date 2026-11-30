@@ -1,6 +1,6 @@
 name: ERP Android signed release
 on:
-  # v10 signed APK from CI-green main merge marker; latest.json remains protected by artifact verification and owner gate.
+  # Reviewed main release marker chooses version; signing is NOT OTA promotion.
   workflow_run:
     workflows: ['ERP quality gates']
     types: [completed]
@@ -34,19 +34,22 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.conclusion == 'success' &&
-      contains(github.event.workflow_run.head_commit.message, '[erp-apk-v10]')))
+      (contains(github.event.workflow_run.head_commit.message, '[erp-apk:') ||
+      contains(github.event.workflow_run.head_commit.message, '[erp-apk-v10]'))))
     runs-on: ubuntu-latest
     environment: android-release
     env:
       GH_TOKEN: ${{ github.token }}
       APPROVED_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.approved_sha }}
-      BUILD_NUMBER: ${{ github.event_name == 'workflow_run' && '10' || inputs.build_number }}
-      VERSION_NAME: ${{ github.event_name == 'workflow_run' && '0.10.0' || inputs.version_name }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
+      - name: Resolve approved release identity without publishing
+        run: |
+          python3 -m unittest discover -s apps/flutter/platform -p test_resolve_android_release.py -v
+          python3 apps/flutter/platform/resolve_android_release.py
       - name: Verify exact SHA and all seven CI jobs
         run: |
           set -euo pipefail
@@ -57,6 +60,7 @@ jobs:
             test "${{ github.event.workflow_run.head_sha }}" = "$APPROVED_SHA"
           fi
           test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$APPROVED_SHA"
           [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
           [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$APPROVED_SHA&event=push&status=success" --jq '.workflow_runs[0].id')"
