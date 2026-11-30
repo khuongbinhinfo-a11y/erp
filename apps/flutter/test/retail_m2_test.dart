@@ -99,7 +99,7 @@ void main(){
           case '/v1/catalog/r1/skus':
             if(firstScan!=null){
               exactScans++;
-              if(exactScans==1)await firstScan!.future;
+              if(exactScans==1)await firstScan.future;
             }
             return reply({'items':[{'id':sku,'productId':product,'code':'SKU-01',
               'productName':'Hàng bán lẻ A','unitCode':'cái',
@@ -164,7 +164,7 @@ void main(){
     expect(exactScans,1,reason:'Committed scans are serialized');
     expect(tester.widget<FilledButton>(
       find.byKey(const ValueKey('pos-checkout-disabled'))).onPressed,isNull);
-    firstScan!.complete();
+    firstScan.complete();
     await tester.pumpAndSettle();
     expect(exactScans,2);
     firstScan=null;
