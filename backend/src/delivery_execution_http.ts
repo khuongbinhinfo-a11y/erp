@@ -6,7 +6,7 @@ import {resolveSession} from "./auth.ts";
 import {hasPermission} from "./rbac.ts";
 import {executeMutation,readCommittedMutation,MutationFault,type MutationContext} from "./mutation.ts";
 import {DeliveryTripFault} from "./delivery_trip.ts";
-import {executeStart,executionRead,executeAttempt,executeReturn,executeCollect,executeHandover} from "./delivery_execution.ts";
+import {executeStart,executionRead,executionFinanceRead,executeAttempt,executeReturn,executeCollect,executeHandover} from "./delivery_execution.ts";
 import type {AttemptInput} from "./delivery_attempt_contract.ts";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Scope={branchId:string;warehouseId:string;tripId:string};
@@ -108,6 +108,8 @@ async function permitted(db:PoolClient,t:string,actor:string,s:Scope,action:Acti
   action==="read"?[]:["delivery.execute"];
  for(const permission of required)if(!await hasPermission(db,{installationId:t,actorId:actor,
   permission,branchId:s.branchId}))return false;
+ // Office receipts are branch-scoped; physical stock permissions remain separate.
+ if(action==="settle")return true;
  if(!await hasPermission(db,{installationId:t,actorId:actor,
   permission:action==="return"?"inventory.post":"inventory.read",
   branchId:s.branchId,warehouseId:s.warehouseId}))return false;
@@ -207,16 +209,34 @@ export async function handleDeliveryExecutionHttp(req:IncomingMessage,res:Server
    }finally{x.release();}
    return;
   }
+  if(req.method==="GET"&&url.pathname==="/v1/delivery/execution/settlement"){
+   const branchId=id(url.searchParams.get("branchId")),orderId=id(url.searchParams.get("orderId"));
+   const x=await pool.connect();
+   try{
+    for(const permission of ["finance.payments.record","orders.read"])
+     if(!await hasPermission(x,{installationId:t,actorId:actor!,permission,branchId}))err("FORBIDDEN",403);
+    const rows=await x.query(`SELECT dt.branch_id AS "branchId",dt.warehouse_id AS "warehouseId",dt.id AS "tripId"
+     FROM delivery_trip_stop st JOIN delivery_trip dt ON dt.installation_id=st.installation_id
+      AND dt.branch_id=st.branch_id AND dt.id=st.trip_id
+     JOIN delivery_trip_completion f ON f.installation_id=dt.installation_id
+      AND f.branch_id=dt.branch_id AND f.trip_id=dt.id
+     WHERE st.installation_id=$1 AND st.branch_id=$2 AND st.order_id=$3`,[t,branchId,orderId]);
+    if(rows.rowCount!==1)err("CLOSED_TRIP_ORDER_REQUIRED",409);
+    send(res,200,{context:rows.rows[0],requestId:rid},rid,cors);
+   }finally{x.release();}
+   return;
+  }
   if(req.method==="GET"&&url.pathname==="/v1/delivery/execution/read"){
    const s=scope({branchId:url.searchParams.get("branchId"),warehouseId:url.searchParams.get("warehouseId"),
     tripId:url.searchParams.get("tripId")});
    const x=await pool.connect();
    try{
     await x.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    if(!await permitted(x,t,actor!,s,"read"))err("FORBIDDEN",403);
+    const operational=await permitted(x,t,actor!,s,"read");
+    if(!operational&&!await permitted(x,t,actor!,s,"settle"))err("FORBIDDEN",403);
     const m={installationId:t,actorId:actor!,requestId:rid,expectedRevision:0,
      idempotencyKey:"read",action:"delivery.execution.read",payload:s};
-    const execution=await executionRead(x,m,s);
+    const execution=operational?await executionRead(x,m,s):await executionFinanceRead(x,m,s);
     await x.query("COMMIT");
     send(res,200,{execution,requestId:rid},rid,cors);
    }catch(e){await x.query("ROLLBACK");throw e;}finally{x.release();}

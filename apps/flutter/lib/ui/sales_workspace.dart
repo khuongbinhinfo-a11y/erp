@@ -1,3 +1,4 @@
+import 'trip_execution_panel.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
@@ -3204,10 +3205,39 @@ class _SalesWorkspaceState extends State<SalesWorkspace> {
     return false;
   }
 
+  Future<void> _tripOfficePayment(Map<String,dynamic> order)async{
+    final branch=branchId,token=widget.session.token,id=order['id'];
+    if(_navigationLocked||branch==null||id is! String)return;
+    setState(()=>_manualBusy=true);
+    try{
+      final scope=await widget.client.deliverySettlementContext(widget.session,branch,id);
+      if(!_sameScope(token,branch))return;
+      await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Thu tiền sau giao chuyến'),
+        content:SizedBox(width:600,child:SingleChildScrollView(child:TripExecutionPanel(
+          client:widget.client,session:widget.session,branchId:branch,
+          warehouseId:scope['warehouseId'] as String,tripId:scope['tripId'] as String))),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))]));
+      if(_sameScope(token,branch))await reload();
+    }on ErpApiError catch(e){
+      if(_sameScope(token,branch))inform(e.code=='CLOSED_TRIP_ORDER_REQUIRED'?
+        'Chuyến chưa chốt; thu tiền trong luồng giao hàng.':e.message,error:true);
+    }catch(_){
+      if(_sameScope(token,branch))inform('Không tải được công nợ chuyến. Chưa ghi nhận thu tiền.',error:true);
+    }finally{if(mounted)setState(()=>_manualBusy=false);}
+  }
+
   /// Show the workflow actions in BOTH the split preview and full order detail.
   /// Disabled actions remain visible so permission or workflow stages are clear.
   Widget _manualWorkflowButtons(Map<String,dynamic> order,
       Map<String,dynamic>? execution,void Function(String action) act){
+    if(order['status']=='CONFIRMED'&&order['versionStatus']=='CONFIRMED'&&
+       erpSalesDeliveryChoice(order)=='TRIP'&&['orders.read','finance.payments.record'].every((p)=>
+        widget.session.grants.any((g)=>g.permission==p&&g.branchId==branchId))){
+      return OutlinedButton.icon(key:ValueKey('trip-office-payment-${order['id']}'),
+        onPressed:_navigationLocked?null:()=>_tripOfficePayment(order),
+        icon:const Icon(Icons.payments_outlined),label:const Text('Thu tiếp'));
+    }
     if(order['status']!='CONFIRMED'||order['versionStatus']!='CONFIRMED'||
        erpSalesDeliveryChoice(order)!='MANUAL')return const SizedBox.shrink();
     final done=execution?['completed']==true;

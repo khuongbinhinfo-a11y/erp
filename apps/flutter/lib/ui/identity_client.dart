@@ -973,6 +973,23 @@ class ErpIdentityClient {
     return value;
   }
 
+  Future<Map<String,dynamic>> deliverySettlementContext(IdentitySession session,
+      String branchId,String orderId)async{
+    final q=Uri(queryParameters:{'branchId':branchId,'orderId':orderId}).query;
+    final r=await _request('GET','/v1/delivery/execution/settlement?$q',token:session.token);
+    return Map<String,dynamic>.from(r['context'] as Map);
+  }
+  // Storage isolation is not a warehouse authorization grant. Office payments
+  // use the same actor/branch/trip namespace, with branch finance permissions.
+  LocalScope? _deliveryLocalScope(IdentitySession session,String branch,String warehouse){
+    final granted=localScope(session,branch,warehouse:warehouse);
+    if(granted!=null)return granted;
+    final base=localScope(session,branch);
+    if(base==null||!['finance.payments.record','orders.read'].every((permission)=>
+      session.grants.any((g)=>g.permission==permission&&g.branchId==branch)))return null;
+    return LocalScope(origin:base.origin,installation:base.installation,
+      actor:base.actor,branch:branch,warehouse:warehouse);
+  }
   /// T5-D: recheck the same idempotency receipt after an ambiguous acknowledgement.
   Future<Map<String,dynamic>> deliveryExecutionRead(IdentitySession session,{
       required String branchId,required String warehouseId,required String tripId})async{
@@ -1010,7 +1027,7 @@ class ErpIdentityClient {
   Future<bool> hasDeliveryExecutionPending(IdentitySession session,{
       required String branchId,required String warehouseId,
       required String tripId})async{
-    final scope=localScope(session,branchId,warehouse:warehouseId),store=localStore;
+    final scope=_deliveryLocalScope(session,branchId,warehouseId),store=localStore;
     if(scope==null||store==null)return false;
     return await store.deliveryPending(scope,tripId)!=null;
   }
@@ -1021,7 +1038,7 @@ class ErpIdentityClient {
       IdentitySession session,{
       required String branchId,required String warehouseId,
       required String tripId})async{
-    final scope=localScope(session,branchId,warehouse:warehouseId),store=localStore;
+    final scope=_deliveryLocalScope(session,branchId,warehouseId),store=localStore;
     if(scope==null||store==null)
       throw const ErpApiError(403,'Không có quyền đối soát lệnh giao hàng chờ.');
     final saved=await store.deliveryPending(scope,tripId);
@@ -1050,10 +1067,12 @@ class ErpIdentityClient {
     final warehousePermission=action=='return'?'inventory.post':'inventory.read';
     if(b is! String||w is! String||trip is! String||
       !session.grants.any((g)=>g.permission==permission&&g.branchId==b)||
-      !session.grants.any((g)=>g.permission==warehousePermission&&
-        g.branchId==b&&g.warehouseId==w))
+      (action=='settle'
+       ?!session.grants.any((g)=>g.permission=='orders.read'&&g.branchId==b)
+       :!session.grants.any((g)=>g.permission==warehousePermission&&
+        g.branchId==b&&g.warehouseId==w)))
       throw const ErpApiError(403,'Chưa được cấp quyền giao hàng tại kho này.');
-    final scope=localScope(session,b,warehouse:w),store=localStore;
+    final scope=_deliveryLocalScope(session,b,w),store=localStore;
     if(scope==null||store==null)
       throw const ErpApiError(503,'Chưa có nơi lưu an toàn cho lệnh giao hàng chờ đối soát.');
     final pending=await store.deliveryPending(scope,trip);

@@ -309,12 +309,59 @@ test("T5-D: real PG dispatch, driver attempt, custody return, AR, COD and handov
   const laterBody={...body,orderId,amount:'2000',method:'BANK_TRANSFER'};
   assert.equal((await call(exec+'settle','POST',laterBody,otherToken,
    {'if-match':String(paid.data.revision),'idempotency-key':'deny-settle-'+randomUUID()})).status,403);
-  const laterKey='office-'+randomUUID();
-  const later=await write(exec+'settle',laterBody,completed.stops[0].revision,laterKey);
+  // Codex P1: an office accountant has branch finance/read grants only.
+  // Do not grant stock visibility merely to allow collection of existing AR.
+  const financeUser=randomUUID();
+  await db.query(`INSERT INTO app_user(installation_id,id,login_name,password_hash)
+   SELECT installation_id,$2,'finance_only',password_hash FROM app_user
+   WHERE installation_id=$1 AND id=$3`,[t,financeUser,owner]);
+  const financeRole=(await db.query<{id:string}>(`INSERT INTO app_role(installation_id,code)
+   VALUES($1,'T5D_FINANCE') RETURNING id`,[t])).rows[0]!.id;
+  await db.query(`INSERT INTO role_permission(installation_id,role_id,permission_code)
+   VALUES($1,$2,'finance.payments.record'),($1,$2,'orders.read')`,[t,financeRole]);
+  await db.query(`INSERT INTO user_role(installation_id,user_id,role_id,branch_id)
+   VALUES($1,$2,$3,$4)`,[t,financeUser,financeRole,b]);
+  assert.equal((await db.query(`SELECT count(*)::integer AS n FROM user_role_warehouse
+   WHERE installation_id=$1 AND user_id=$2`,[t,financeUser])).rows[0].n,0);
+  const financeLogin=await call('/v1/auth/login','POST',{loginName:'finance_only',password});
+  assert.equal(financeLogin.status,200,JSON.stringify(financeLogin.data));
+  const financeToken=financeLogin.data.token as string;
+  const financeWrite=(action:string,payload:unknown,revision:number,key='finance-'+randomUUID())=>
+   call(exec+action,'POST',payload,financeToken,
+    {'if-match':String(revision),'idempotency-key':key});
+  const settlementPath=exec+'settlement?'+new URLSearchParams({branchId:b,orderId});
+  assert.equal((await call(settlementPath)).status,401);
+  assert.equal((await call(settlementPath,'GET',undefined,otherToken)).status,403);
+  const settlementContext=await call(settlementPath,'GET',undefined,financeToken);
+  assert.equal(settlementContext.status,200,JSON.stringify(settlementContext.data));
+  assert.deepEqual(settlementContext.data.context,{...s,tripId});
+  assert.equal((await call(exec+'settlement?'+new URLSearchParams({branchId:randomUUID(),orderId}),
+   'GET',undefined,financeToken)).status,403);
+  const financeRead=await call(exec+'read'+qs,'GET',undefined,financeToken);
+  assert.equal(financeRead.status,200,JSON.stringify(financeRead.data));
+  assert.equal(financeRead.data.execution.financialOnly,true);
+  assert.equal(financeRead.data.execution.reconciliation,undefined);
+  assert.equal(financeRead.data.execution.driverUserId,undefined);
+  assert.deepEqual(financeRead.data.execution.collections,[]);
+  assert.deepEqual(financeRead.data.execution.stops[0].lines,[]);
+  assert.equal(financeRead.data.execution.stops[0].remaining,'2000');
+  assert.equal((await financeWrite('settle',{...laterBody,warehouseId:randomUUID()},
+   completed.stops[0].revision)).status,404,'canonical warehouse still validated');
+  assert.equal((await financeWrite('settle',{...laterBody,orderId:randomUUID()},
+   completed.stops[0].revision)).status,404,'order must belong to the closed trip');
+  assert.equal((await financeWrite('collect',laterBody,completed.stops[0].revision)).status,403,
+   'finance grant cannot impersonate driver COD');
+  assert.equal((await financeWrite('start',body,3)).status,403);
+  const laterKey="settle-"+randomUUID();
+  const later=await financeWrite('settle',laterBody,completed.stops[0].revision,laterKey);
   assert.equal(later.status,201,JSON.stringify(later.data));
   assert.equal(later.data.remaining,'0');
   assert.equal(later.data.collectionId,null,'office receipt does not reopen driver cash custody');
-  assert.deepEqual((await write(exec+'settle',laterBody,completed.stops[0].revision,laterKey)).data,later.data);
+  assert.deepEqual((await financeWrite("settle",laterBody,completed.stops[0].revision,laterKey)).data,later.data);
+  const officeRecovery=await financeWrite('recovery',{action:'settle',body:laterBody},
+   completed.stops[0].revision,laterKey);
+  assert.equal(officeRecovery.status,200,JSON.stringify(officeRecovery.data));
+  assert.deepEqual(officeRecovery.data.receipt,later.data);
   const afterOffice=(await call(exec+'read'+qs,'GET',undefined,token)).data.execution;
   assert.equal(afterOffice.completion.outstandingReceivable,'2000','signed-off snapshot is immutable');
   assert.equal(afterOffice.reconciliation.outstandingReceivable,'0','current AR reflects later canonical payment');

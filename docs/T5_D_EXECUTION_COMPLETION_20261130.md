@@ -20,7 +20,10 @@ Provider observation before implementation: Vercel ERP production was READY at
 Prisma returned deployment `cpv_hr9tse7fmzf79nwmzfi1t4nz`, created
 `2026-11-30T00:42:46.539Z`, for existing app `cps_gh30k50bvsc0o9298w9leivf`.
 These metadata reads are NOT authenticated business smoke or a database migration-history attestation.
-Direct health reads were unavailable through the web tool; runtime remains unverified until an actual successful read.
+Read-only public health verification at `2026-11-30T01:58:21Z`, Actions run `46338028595`,
+job `141582806048`: `/health/release` HTTP 200, releaseSha
+`5774b51ca980181d817061fb07f5efbb7e9d691f0`; `/health/ready` HTTP 200 `ready`.
+This proves the existing runtime is reachable, not that this T5-D completion change is deployed.
 
 ## Findings and reproduction
 
@@ -42,9 +45,22 @@ No production corruption is asserted. These are source findings and regression t
 - KEEP ERP repeated append-only delivery attempts with optimistic order revision, cumulative source quantities and price rounding. Legacy 6E.4's single terminal attempt is not copied as a new parallel engine; ERP retries remain new immutable facts, never edits.
 - ADD acceptance and completion as facts alongside immutable trip planning. Existing historical departures are not backfilled with fabricated acceptance. New departures require assigned active driver acceptance.
 - ADD logistics reconciliation without requiring all credit AR to be paid. Completion never creates stock, receipt, refund or debt write-off. The signed-off snapshot stays unchanged after subsequent canonical office payments.
-- ADD `settle` for authorized office receipt after trip close, using the SAME receipt/allocation/AR engine and NO driver COD collection. Driver `collect` remains unavailable after close. Current balances and historical close balances are explicitly distinguished.
+- ADD branch-scoped `settle` for authorized office receipt after trip close, using the SAME receipt/allocation/AR engine and NO driver COD collection. Driver `collect` remains unavailable after close. Current balances and historical close balances are explicitly distinguished.
 - PROPOSED legacy advances, overpayments, refunds/write-offs, automated bank verification, COD discrepancy forgiveness and mandatory deferred-payment policy are NOT silently adopted. Current payment policy and exact actual receipt are preserved; exceptions need separate owner decisions and correction/reversal work.
 - This slice does not fabricate a new trip or reassign immutable dispatch lineage. Outstanding physical goods must be actually delivered or returned before close; no automatic inventory correction.
+
+## Codex P1 follow-up: finance is not warehouse staff
+
+Post-close office collection requires branch `finance.payments.record` plus `orders.read`,
+not `inventory.read` or a warehouse assignment. Canonical installation/branch/warehouse/trip/order
+validation still applies on the server. Finance-only read projection omits inventory lines,
+COD custody and the close snapshot. The sales-order detail has a `Thu tiep` entrypoint that resolves
+its canonical closed trip server-side, so accountants do not need access to the dispatch workspace.
+Local pending commands stay isolated by origin/installation/actor/branch/canonical warehouse/trip;
+this namespace fallback does not grant general inventory access. Driver collection, stock returns,
+departure and custody handover retain their original permissions.
+Regressions cover a genuinely branch-only accountant, foreign scope/stop rejection, no driver COD,
+exact receipt replay/recovery and Flutter lost-ACK/account-switch behavior.
 
 ## API / invariants
 

@@ -170,6 +170,21 @@ export async function executeStart(db:PoolClient,c:MutationContext,s:Scope){
  RETURNING trip_id`,[c.installationId,s.branchId,s.tripId,c.actorId,c.requestId]);
  return {status:201,body:{tripId:r.rows[0]!.trip_id,status:"DEPARTED",stopCount:all.length}};
 }
+/** Finance-only projection: no inventory lines, driver identity, COD or close snapshot. */
+export async function executionFinanceRead(db:PoolClient,c:MutationContext,s:Scope){
+ const tr=await trip(db,c,s);
+ const closed=await db.query(`SELECT 1 FROM delivery_trip_completion
+  WHERE installation_id=$1 AND branch_id=$2 AND trip_id=$3`,[c.installationId,s.branchId,s.tripId]);
+ if(!closed.rowCount)error("TRIP_COMPLETION_REQUIRED");
+ const out=[];
+ for(const st of await stops(db,c,s)){
+  const balance=await ledgerBalance(db,c,s,st);
+  out.push({...st,due:balance.due.toString(),paid:balance.paid.toString(),
+   remaining:(balance.due-balance.paid).toString(),lines:[],attempts:[]});
+ }
+ return {tripId:s.tripId,tripNo:tr.tripNo,revision:tr.revision,status:"COMPLETED",
+  financialOnly:true,assignedDriver:false,stops:out,collections:[]};
+}
 export async function executionRead(db:PoolClient,c:MutationContext,s:Scope){
  const tr=await trip(db,c,s);
  const departure=await db.query<{departedAt:string}>(`SELECT departed_at::text AS "departedAt"
