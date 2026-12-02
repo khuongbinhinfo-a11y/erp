@@ -56,15 +56,7 @@ tr -d '\r' < "$scratch/range-head" | grep -Fxiq "content-range: bytes $start-$((
 printf 'ERP_V13_WORKER_IDENTITY_AND_RANGE_PASS\n'
 cd "$root/backend/deploy"
 npx --no-install prisma project list --json > "$scratch/projects"
-node --input-type=module - "$scratch/projects" <<'NODE'
-import {readFileSync} from 'node:fs';
-const d=JSON.parse(readFileSync(process.argv[2],'utf8'));
-const rows=Array.isArray(d)?d:d.projects??d.data??[];
-if(!Array.isArray(rows))throw Error('INVALID_PROJECT_LIST');
-const targets=rows.filter(p=>p.name==='erp-backend');
-if(targets.length!==1||targets[0].id!=='proj_ud3b1s5yn03vh0zp9cbs2upa')throw Error('ERP_BACKEND_PROJECT_NOT_VERIFIED');
-console.log('ERP_V13_BACKEND_PROJECT_VERIFIED');
-NODE
+node "$root/backend/scripts/verify-android-v13-project.mjs" "$scratch/projects"
 curl --fail --silent --show-error --max-time 30 "$api/health/live" > "$scratch/live"
 curl --fail --silent --show-error --max-time 30 "$api/health/ready" > "$scratch/ready"
 curl --fail --silent --show-error --max-time 30 "$api/health/release" > "$scratch/before"

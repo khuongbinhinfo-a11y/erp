@@ -27,6 +27,8 @@ jobs:
         run: |
           set -euo pipefail
           bash -n backend/scripts/backup-restore-gate.sh
+          bash -n backend/scripts/android-v13-codespaces-release.sh
+          node --test backend/scripts/verify-android-v13-project.test.mjs
           node --check backend/scripts/reconcile-isolated-restore.mjs
           node --check backend/scripts/db-cutover.mjs
           node --check backend/scripts/db-cutover-resume.mjs
