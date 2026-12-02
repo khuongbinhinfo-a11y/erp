@@ -29,6 +29,7 @@ jobs:
           bash -n backend/scripts/backup-restore-gate.sh
           bash -n backend/scripts/android-v13-codespaces-release.sh
           node --test backend/scripts/verify-android-v13-project.test.mjs
+          node --test backend/scripts/compute-release-migration-history.test.mjs
           node --check backend/scripts/reconcile-isolated-restore.mjs
           node --check backend/scripts/db-cutover.mjs
           node --check backend/scripts/db-cutover-resume.mjs
@@ -156,6 +157,22 @@ jobs:
         env:
           ERP_DB_MIGRATION_TARGET: ci
         run: npm run db:migrate:ci
+      - name: Verify production release migration history gate against ephemeral DB
+        working-directory: backend
+        run: |
+          node --input-type=module - <<'NODE'
+          import { Pool } from 'pg';
+          import { readMigrationManifest, assertExactMigrationHistory } from './scripts/compute-release-migration-history.mjs';
+          const url = new URL(process.env.DATABASE_URL);
+          if (!['localhost','127.0.0.1'].includes(url.hostname) || url.pathname !== '/erp_ci')
+            throw Error('CI_DATABASE_ONLY');
+          const pool = new Pool({connectionString: url.href});
+          try {
+            const { rows } = await pool.query('SELECT version, checksum FROM public.schema_migrations ORDER BY version');
+            assertExactMigrationHistory(rows,readMigrationManifest());
+            console.log('ERP_CI_RELEASE_MIGRATION_HISTORY_PASS');
+          } finally { await pool.end(); }
+          NODE
       - name: Rehearse T5-D 0030 catalog view contract on real PostgreSQL 17
         working-directory: backend
         run: |
@@ -320,7 +337,7 @@ jobs:
           grep -q 'r1-resume-preflight.mjs' .github/workflows/erp-r1-resume.yml
           grep -q 'r1-maintenance.mjs normal' .github/workflows/erp-r1-resume.yml
           if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-r1-resume.yml; then exit 1; fi
-          grep -q 'rows.length!==10' backend/scripts/compute-target-preflight.mjs
+          grep -q 'assertExactMigrationHistory(h.rows,expected)' backend/scripts/compute-target-preflight.mjs
           grep -q 'backend/scripts/smoke.mjs' .github/workflows/erp-r1-release.yml
           if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-r1-release.yml; then exit 1; fi
           if grep -Eq '^  (push|pull_request|schedule):' .github/workflows/erp-b1-release.yml; then exit 1; fi
