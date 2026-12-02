@@ -165,5 +165,26 @@ class AuthenticatedUpdateSmoke(unittest.TestCase):
         post.assert_called_with("/v1/auth/logout",{},self.headers)
 
 
+class SingleProductionPublisher(unittest.TestCase):
+    def test_only_owner_comment_oidc_workflow_can_publish(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root / ".github/workflows/erp-android-publish.yml").read_text()
+        self.assertNotIn("workflow_dispatch:", workflow)
+        self.assertNotIn("publish_android_release.py", workflow)
+        self.assertNotIn("ERP_RELEASE_R2_WRITE", workflow)
+        self.assertIn("github.event_name == 'issue_comment'", workflow)
+        self.assertIn("environment: android-r2-publish", workflow)
+        self.assertIn("id-token: write", workflow)
+        self.assertEqual(workflow.count('python3 apps/flutter/platform/android_publish_request.py "$tools"'), 1)
+
+    def test_legacy_command_line_no_longer_publishes(self):
+        import subprocess
+        import sys
+        script = Path(__file__).with_name("publish_android_release.py")
+        result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ERP_LEGACY_PUBLISH_DISABLED", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
