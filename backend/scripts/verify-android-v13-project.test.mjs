@@ -25,6 +25,11 @@ test('legacy CLI shapes and strict project identity', () => {
   for (const result of [[], [other], [{ ...target, id: other.id }], [target, { ...target, id: other.id }], [target, target]])
     assert.throws(() => verifyProject(json(envelope(result))), /ERP_BACKEND_PROJECT_NOT_VERIFIED/);
 });
+test('reject duplicate approved ID under a different project name', () => {
+  const alias = { ...target, name: 'unexpected-project' };
+  for (const rows of [[target, alias], [alias, target], [alias, other]])
+    assert.throws(() => verifyProject(json(envelope(rows))), /ERP_BACKEND_PROJECT_NOT_VERIFIED/);
+});
 test('invalid or failed CLI results never verify', () => {
   for (const output of [
     '', 'not JSON', json({}), json(envelope({})),

@@ -36,8 +36,10 @@ function projectList(raw) {
 }
 
 export function verifyProject(raw) {
-  const targets = projectList(raw).filter(project => project.name === 'erp-backend');
-  if (targets.length !== 1 || targets[0].id !== 'proj_ud3b1s5yn03vh0zp9cbs2upa')
+  const rows = projectList(raw);
+  const targets = rows.filter(project => project.name === 'erp-backend');
+  const ids = rows.filter(project => project.id === 'proj_ud3b1s5yn03vh0zp9cbs2upa');
+  if (targets.length !== 1 || ids.length !== 1 || targets[0] !== ids[0])
     throw Error('ERP_BACKEND_PROJECT_NOT_VERIFIED');
 }
 
