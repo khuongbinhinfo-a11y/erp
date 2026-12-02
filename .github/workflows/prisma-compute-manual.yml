@@ -62,7 +62,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install Composer dependencies
         working-directory: backend/deploy
-        run: npm install --no-audit --no-fund
+        # npm 10 Arborist can crash resolving peer dependencies (npm/cli#9787).
+        run: npx --yes npm@11.19.1 install --no-audit --no-fund
       - name: Verify migrated ERP-DB and derive identity through OIDC (no source secret)
         working-directory: backend
         run: node scripts/compute-target-preflight.mjs
