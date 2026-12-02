@@ -1,35 +1,7 @@
 name: ERP Android R2 publish
 on:
-  workflow_dispatch:
-    inputs:
-      build_run_id:
-        description: 'Successful protected signed build run ID'
-        required: true
-        type: string
-      approved_sha:
-        description: 'Exact approved main SHA'
-        required: true
-        type: string
-      build_number:
-        description: 'Verified APK versionCode'
-        required: true
-        type: number
-      version_name:
-        description: 'Verified APK versionName'
-        required: true
-        type: string
-      notes:
-        description: 'Vietnamese release notes'
-        required: true
-        type: string
-      owner_approval:
-        description: 'Owner approval evidence URL'
-        required: true
-        type: string
-      uat_evidence:
-        description: 'Android signed device UAT evidence URL'
-        required: true
-        type: string
+  issue_comment:
+    types: [created]
 permissions:
   contents: read
   actions: read
@@ -38,55 +10,42 @@ concurrency:
   group: erp-android-release
   cancel-in-progress: false
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'khuongbinhinfo-a11y/erp'
+  publish-oidc:
+    if: >-
+      github.repository == 'khuongbinhinfo-a11y/erp' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 46 &&
+      !github.event.issue.pull_request &&
+      github.event.comment.user.id == 269748777 &&
+      github.event.comment.user.login == 'gustavjung24-ops' &&
+      github.triggering_actor == 'gustavjung24-ops' &&
+      startsWith(github.event.comment.body, '/erp-android-publish ')
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     environment: android-r2-publish
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RUN_ID: ${{ inputs.build_run_id }}
-      APPROVED_SHA: ${{ inputs.approved_sha }}
-      BUILD_NUMBER: ${{ inputs.build_number }}
-      VERSION_NAME: ${{ inputs.version_name }}
-      NOTES: ${{ inputs.notes }}
-      OWNER_APPROVAL: ${{ inputs.owner_approval }}
-      UAT_EVIDENCE: ${{ inputs.uat_evidence }}
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify release source and successful signed build
-        run: |
-          set -euo pipefail
-          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          [[ "$APPROVED_SHA" =~ ^[a-f0-9]{40}$ ]]
-          # The signed source may be an ancestor of main after a download-Worker allowlist PR.
-          # Release only if the Flutter application and native build identities are identical.
-          git merge-base --is-ancestor "$APPROVED_SHA" "$GITHUB_SHA"
-          for path in apps/flutter/lib apps/flutter/assets apps/flutter/pubspec.yaml apps/flutter/platform/prepare_native.py apps/flutter/platform/android; do
-            test "$(git rev-parse "$APPROVED_SHA:$path")" = "$(git rev-parse "$GITHUB_SHA:$path")"
-          done
-          [[ "$OWNER_APPROVAL" =~ ^https://github.com/khuongbinhinfo-a11y/erp/ ]]
-          [[ "$UAT_EVIDENCE" =~ ^https://github.com/khuongbinhinfo-a11y/erp/ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > /tmp/erp-build.json
-          jq -e --arg sha "$APPROVED_SHA" '.head_sha == $sha and .head_branch == "main" and (.event == "workflow_dispatch" or .event == "workflow_run") and .conclusion == "success" and .path == ".github/workflows/erp-android-release.yml"' /tmp/erp-build.json
-          gh run download "$RUN_ID" -n erp-android-signed -D signed
-          test "$(cat signed/commit.txt)" = "$APPROVED_SHA"
-          (cd signed && sed 's|signed/||g' SHA256SUMS | sha256sum -c -)
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Publish only after protected approval and exact byte verification
+      - name: Verify release gate regressions before accessing protected secrets
+        run: python3 -m unittest discover -s apps/flutter/platform -p test_android_publish_request.py -v
+      - name: Verify approved signed source, device UAT, backend and full APK; promote latest by CAS and smoke
         env:
-          ERP_RELEASE_R2_ACCOUNT_ID: ${{ vars.ERP_RELEASE_R2_ACCOUNT_ID }}
-          ERP_RELEASE_R2_BUCKET: ${{ vars.ERP_RELEASE_R2_BUCKET }}
-          ERP_R2_BUCKET: ${{ vars.ERP_R2_BUCKET }}
-          ERP_ANDROID_CERT_SHA256: ${{ vars.ERP_ANDROID_CERT_SHA256 }}
-          ERP_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.ERP_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
-          ERP_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.ERP_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          ERP_BOOTSTRAP_ADMIN_PASSWORD: ${{ secrets.ERP_BOOTSTRAP_ADMIN_PASSWORD }}
+          ERP_ANDROID_SMOKE_STAFF_LOGIN: ${{ secrets.ERP_ANDROID_SMOKE_STAFF_LOGIN }}
+          ERP_ANDROID_SMOKE_STAFF_PASSWORD: ${{ secrets.ERP_ANDROID_SMOKE_STAFF_PASSWORD }}
         run: |
           set -euo pipefail
-          python -m pip install 'boto3>=1.36,<2'
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          python apps/flutter/platform/publish_android_release.py --apk signed/erp.apk --tools "$tools" --sha "$APPROVED_SHA" --code "$BUILD_NUMBER" --version "$VERSION_NAME" --notes "$NOTES" --approval "$OWNER_APPROVAL" --uat "$UAT_EVIDENCE"
+          python3 apps/flutter/platform/android_publish_request.py "$tools"

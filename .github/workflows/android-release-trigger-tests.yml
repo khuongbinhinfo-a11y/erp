@@ -20,6 +20,8 @@ jobs:
         run: python3 -m unittest discover -s apps/flutter/platform -p test_resolve_android_release.py -v
       - name: Validate staging command and signed-source CI provenance
         run: python3 -m unittest discover -s apps/flutter/platform -p test_android_stage_request.py -v
+      - name: Verify single-command publisher and real-device evidence gates
+        run: python3 -m unittest discover -s apps/flutter/platform -p test_android_publish_request.py -v
       - name: Verify immutable R2 OIDC scope, stream hash and retry guards
         run: node --test apps/flutter/platform/test_erp_r2_oidc_stage_worker.mjs
       - name: Verify exact v11 downloader and unchanged latest gate

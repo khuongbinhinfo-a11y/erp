@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Owner-approved immutable ERP APK publisher. No debug or foreign signer accepted."""
-import argparse
 import datetime
 import hashlib
 import json
@@ -238,14 +237,8 @@ def publish(args):
         "signerSha256":signer,"readback":"verified","objectKey":key}))
 
 
-if __name__=="__main__":
-    p=argparse.ArgumentParser()
-    p.add_argument("--apk",type=Path,required=True)
-    p.add_argument("--tools",type=Path,required=True)
-    p.add_argument("--sha",required=True)
-    p.add_argument("--code",type=int,required=True)
-    p.add_argument("--version",required=True)
-    p.add_argument("--notes",required=True)
-    p.add_argument("--approval",required=True)
-    p.add_argument("--uat",required=True)
-    publish(p.parse_args())
+if __name__ == "__main__":
+    # Historical S3 publisher remains importable for regression tests and shared
+    # evidence validation, but no operator CLI may bypass the protected OIDC
+    # publisher's authenticated pre/post-promotion checks.
+    raise SystemExit("ERP_LEGACY_PUBLISH_DISABLED: use protected issue #46 OIDC publisher")
