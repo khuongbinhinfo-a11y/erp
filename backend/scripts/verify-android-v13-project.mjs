@@ -29,7 +29,18 @@ function projectList(raw) {
       throw Error('PRISMA_PROJECT_LIST_NOT_SUCCESSFUL');
     parsed = parsed.envelope.result;
   }
-  const rows = Array.isArray(parsed) ? parsed : parsed?.projects ?? parsed?.data;
+  // Platform list commands return { context, items, count } in envelope.result.
+  // See prisma/prisma-cli/docs/product/output-conventions.md, "Shared Patterns".
+  let rows;
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.hasOwn(parsed, 'items')) {
+    if (!Array.isArray(parsed.items) || !Number.isSafeInteger(parsed.count) ||
+        parsed.count !== parsed.items.length || Object.hasOwn(parsed, 'projects') ||
+        Object.hasOwn(parsed, 'data'))
+      throw Error('INVALID_PROJECT_LIST');
+    rows = parsed.items;
+  } else {
+    rows = Array.isArray(parsed) ? parsed : parsed?.projects ?? parsed?.data;
+  }
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row.name !== 'string' || typeof row.id !== 'string'))
     throw Error('INVALID_PROJECT_LIST');
   return rows;
