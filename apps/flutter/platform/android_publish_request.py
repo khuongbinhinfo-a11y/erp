@@ -1,0 +1,253 @@
+"""One approved OTA publication: signed APK readback, protected CAS promotion, public smoke.
+
+The signed/staged bytes are reused. No build, key rotation, database writes, or
+manual latest.json writes. A real device UAT comment and distinct owner command
+are mandatory; the protected Worker is the only writer on this route.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+from android_stage_request import validate_signed, validate_ci
+from resolve_android_release import REPOSITORY, identity, resolve_release
+from publish_android_release import (
+    OWNER_LOGIN, OWNER_ID, EVIDENCE_URL, UAT_FIELDS,
+    parse_owner_evidence, github_issue_comment,
+)
+
+API = "https://gh30k50bvsc0o9298w9leivf.sin.prisma.build"
+DOWNLOAD = "https://erp-android-download.gustavjung24.workers.dev"
+PUBLISH = "https://erp-android-r2-immutable-stage.gustavjung24.workers.dev"
+AUDIENCE = "erp-android-r2-publish"
+SIGNER = "545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028"
+PACKAGE = "vn.erpdistribution.erp_distribution"
+PREFIX = "https://github.com/" + REPOSITORY + "/issues/46#issuecomment-"
+SHA40 = re.compile(r"[a-f0-9]{40}")
+SHA64 = re.compile(r"[a-f0-9]{64}")
+COMMAND = re.compile(r"/erp-android-publish ([1-9][0-9]{0,19}) ([1-9][0-9]{0,19}) ([a-f0-9]{40})")
+MAX_APK = 300 * 1024 * 1024
+APP_PATHS = ("apps/flutter/lib", "apps/flutter/assets", "apps/flutter/pubspec.yaml",
+             "apps/flutter/pubspec.lock", "apps/flutter/platform/prepare_native.py",
+             "apps/flutter/platform/android")
+
+
+def require(ok, code):
+    if not ok:
+        raise ValueError(code)
+
+
+def owner(record):
+    return record.get("user", {}).get("id") == OWNER_ID and record.get("user", {}).get("login") == OWNER_LOGIN
+
+
+def parse_command(event, actor, triggering_actor, actor_id):
+    issue, comment = event.get("issue", {}), event.get("comment", {})
+    require(event.get("action") == "created" and
+            event.get("repository", {}).get("full_name") == REPOSITORY and
+            issue.get("number") == 46 and "pull_request" not in issue and
+            actor == triggering_actor == OWNER_LOGIN and str(actor_id) == str(OWNER_ID) and owner(comment),
+            "PUBLISH_OWNER_EVENT_DENIED")
+    match = COMMAND.fullmatch(comment.get("body", ""))
+    require(match is not None, "PUBLISH_COMMAND_INVALID")
+    run_id, uat_id, backend_sha = match.groups()
+    approval_id = str(comment.get("id", ""))
+    require(re.fullmatch(r"[1-9][0-9]*", approval_id) is not None and
+            approval_id != uat_id and comment.get("html_url") == PREFIX + approval_id,
+            "PUBLISH_DISTINCT_EVIDENCE_REQUIRED")
+    return run_id, uat_id, backend_sha, approval_id
+
+
+def validate_evidence(event, args, fetch_comment):
+    run_id, uat_id, backend_sha, approval_id = args
+    approval = fetch_comment(approval_id)
+    require(owner(approval) and approval.get("html_url") == PREFIX + approval_id and
+            approval.get("body") == event["comment"]["body"],
+            "PUBLISH_APPROVAL_CHANGED")
+    uat = parse_owner_evidence(PREFIX + uat_id, "ERP_ANDROID_V10_DEVICE_UAT_PASS",
+                               UAT_FIELDS, fetch_comment)
+    require(SHA40.fullmatch(uat["sourceSha"]) is not None and
+            SHA64.fullmatch(uat["apkSha256"]) is not None, "PUBLISH_UAT_IDENTITY_INVALID")
+    release = identity(uat["versionCode"], uat["versionName"])
+    require(int(release["BUILD_NUMBER"]) >= 11, "PUBLISH_USE_LEGACY_OPERATOR")
+    require(3 <= len(uat["deviceModel"]) <= 120 and
+            re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,2})?", uat["androidVersion"]) is not None and
+            all(uat[field] == "PASS" for field in
+                ("inAppUpdate", "apkInstall", "sessionRetained", "draftsRetained")),
+            "PUBLISH_REAL_DEVICE_UAT_REQUIRED")
+    return uat
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect())
+
+
+def request(url, *, method="GET", headers=None, data=None, timeout=30):
+    return OPENER.open(urllib.request.Request(url, method=method, data=data,
+                      headers={"Cache-Control": "no-cache", **(headers or {})}), timeout=timeout)
+
+
+def get_json(url, *, headers=None, data=None, method="GET", limit=2 * 1024 * 1024):
+    with request(url, method=method, headers=headers, data=data) as response:
+        raw = response.read(limit + 1)
+    require(len(raw) <= limit, "PUBLISH_RESPONSE_TOO_LARGE")
+    return json.loads(raw)
+
+
+def api(path):
+    return get_json("https://api.github.com/repos/" + REPOSITORY + path, headers={
+        "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "erp-android-publisher",
+    })
+
+
+def assert_main(sha):
+    require(SHA40.fullmatch(sha) is not None and api("/git/ref/heads/main")["object"]["sha"] == sha,
+            "PUBLISH_MAIN_ADVANCED")
+
+
+def signed_provenance(run_id, uat, context_sha):
+    signed_sha = validate_signed(api("/actions/runs/" + run_id))
+    require(signed_sha == uat["sourceSha"], "PUBLISH_SIGNED_RUN_UAT_MISMATCH")
+    message = api("/commits/" + signed_sha)["commit"]["message"]
+    release = resolve_release("workflow_run", {"repository": {"full_name": REPOSITORY},
+        "workflow_run": {"name": "ERP quality gates", "event": "push", "head_branch": "main",
+                         "conclusion": "success", "head_repository": {"full_name": REPOSITORY},
+                         "head_commit": {"message": message}}})
+    require(release == identity(uat["versionCode"], uat["versionName"]),
+            "PUBLISH_SIGNED_VERSION_MISMATCH")
+    for sha in dict.fromkeys((signed_sha, context_sha)):
+        runs = api("/actions/workflows/ci.yml/runs?head_sha=" + sha +
+                   "&event=push&status=success")["workflow_runs"]
+        require(bool(runs), "PUBLISH_MAIN_CI_REQUIRED")
+        ci = runs[0]
+        validate_ci(ci, sha, api("/actions/runs/" + str(ci["id"]) + "/jobs?per_page=100")["jobs"])
+    subprocess.run(["git", "merge-base", "--is-ancestor", signed_sha, context_sha], check=True)
+    subprocess.run(["git", "diff", "--quiet", signed_sha, context_sha, "--", *APP_PATHS], check=True)
+
+
+def verify_backend(sha):
+    release = get_json(API + "/health/release", limit=16384)
+    live = get_json(API + "/health/live", limit=16384)
+    ready = get_json(API + "/health/ready", limit=16384)
+    require(release.get("service") == "erp-api" and release.get("releaseSha") == sha and
+            live.get("status") == "live" and live.get("maintenance") is False and
+            ready.get("status") == "ready", "PUBLISH_BACKEND_NOT_READY")
+
+
+def download_apk(url, path, expected_hash):
+    digest = hashlib.sha256()
+    with request(url, timeout=180) as response, path.open("wb") as output:
+        size = int(response.headers["Content-Length"])
+        require(response.status == 200 and 1000 < size <= MAX_APK and
+                response.headers.get("X-ERP-SHA256") == expected_hash and
+                response.headers.get("X-ERP-Signer-SHA256") == SIGNER,
+                "PUBLISH_APK_HEADERS_INVALID")
+        total = 0
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            require(total <= size, "PUBLISH_APK_SIZE_MISMATCH")
+            digest.update(chunk)
+            output.write(chunk)
+    require(total == size and digest.hexdigest() == expected_hash, "PUBLISH_APK_HASH_MISMATCH")
+    return size
+
+
+def check_range(url, apk, size, expected_hash):
+    offset = size - 10
+    with apk.open("rb") as file:
+        file.seek(offset)
+        tail = file.read(10)
+    with request(url, headers={"Range": "bytes=" + str(offset) + "-"}) as response:
+        require(response.status == 206 and
+                response.headers.get("Content-Range") == f"bytes {offset}-{size - 1}/{size}" and
+                response.headers.get("Content-Length") == "10" and
+                response.headers.get("X-ERP-SHA256") == expected_hash and
+                response.headers.get("X-ERP-Signer-SHA256") == SIGNER and
+                response.read(11) == tail, "PUBLISH_APK_RANGE_MISMATCH")
+
+
+def token():
+    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    query = "&" if "?" in url else "?"
+    data = get_json(url + query + urllib.parse.urlencode({"audience": AUDIENCE}),
+                    headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
+                    limit=32768)
+    value = data.get("value")
+    require(isinstance(value, str) and 100 <= len(value) <= 16000, "PUBLISH_OIDC_INVALID")
+    return value
+
+
+def main(tools):
+    e = os.environ
+    require(e["GITHUB_REPOSITORY"] == REPOSITORY and e["GITHUB_REF"] == "refs/heads/main" and
+            e["GITHUB_EVENT_NAME"] == "issue_comment", "PUBLISH_MAIN_ONLY")
+    event = json.loads(Path(e["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    args = parse_command(event, e["GITHUB_ACTOR"], e["GITHUB_TRIGGERING_ACTOR"], e["GITHUB_ACTOR_ID"])
+    run_id, uat_id, backend_sha, approval_id = args
+    context_sha = e["GITHUB_SHA"]
+    require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == context_sha,
+            "PUBLISH_CHECKOUT_MISMATCH")
+    assert_main(context_sha)
+    uat = validate_evidence(event, args, github_issue_comment)
+    signed_provenance(run_id, uat, context_sha)
+    code, version = uat["versionCode"], uat["versionName"]
+    apk_hash = uat["apkSha256"]
+    key = f"releases/{code}/erp-{code}.apk"
+    url = DOWNLOAD + "/" + key
+    verify_backend(backend_sha)
+    with tempfile.TemporaryDirectory(prefix="erp-verified-release-") as folder:
+        apk = Path(folder) / "erp.apk"
+        size = download_apk(url, apk, apk_hash)
+        subprocess.run(["bash", "apps/flutter/platform/verify_android_signed.sh", str(apk), tools,
+                        PACKAGE, code, version, SIGNER], check=True)
+        check_range(url, apk, size, apk_hash)
+        # Recheck exact main, approval, UAT and live backend immediately before the write.
+        assert_main(context_sha)
+        require(validate_evidence(event, args, github_issue_comment) == uat, "PUBLISH_UAT_CHANGED")
+        verify_backend(backend_sha)
+        body = {"sourceSha": uat["sourceSha"], "apkSha256": apk_hash, "size": size,
+                "approval": PREFIX + approval_id, "uat": PREFIX + uat_id,
+                "notes": "Cập nhật ERP Android " + version}
+        payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        print("ERP_ANDROID_APK_READBACK_VERIFIED", flush=True)
+        manifest = get_json(PUBLISH + f"/publish/{code}/{version}/promote", method="POST", data=payload,
+                            headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"},
+                            limit=16384)
+        expected = {"schema": 1, "versionCode": int(code), "versionName": version, "packageName": PACKAGE,
+                    "signerSha256": SIGNER, "sha256": apk_hash, "size": size, "objectKey": key,
+                    "sourceSha": uat["sourceSha"], "notes": body["notes"]}
+        require(all(manifest.get(k) == v for k, v in expected.items()) and
+                isinstance(manifest.get("releasedAt"), str), "PUBLISH_MANIFEST_MISMATCH")
+        current = get_json(DOWNLOAD + "/releases/latest.json", limit=16384)
+        require(current == manifest, "PUBLISH_PUBLIC_LATEST_MISMATCH")
+        check_range(url, apk, size, apk_hash)
+        verify_backend(backend_sha)
+        print("ERP_ANDROID_APK_AND_LATEST_PASS " + json.dumps(expected, ensure_ascii=False), flush=True)
+        print("PHYSICAL_ADMIN_AND_STAFF_POST_PROMOTION_UAT_STILL_REQUIRED", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1])
+    except Exception as exc:
+        # Never print HTTP response bodies, tokens, URLs with credentials or tracebacks.
+        if isinstance(exc, ValueError) and re.fullmatch(r"PUBLISH_[A-Z0-9_]+", str(exc)):
+            print(str(exc), file=sys.stderr)
+        else:
+            print("ERP_ANDROID_PUBLISH_BLOCKED " + type(exc).__name__, file=sys.stderr)
+        raise SystemExit(1) from None

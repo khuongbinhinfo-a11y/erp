@@ -108,3 +108,86 @@ test("CAS conflict and corrupted remote metadata fail closed",async()=>{
   assert.equal((await worker.fetch(read(token),env)).status,409);
  });
 });
+
+const PUBLISH_CLAIMS={aud:"erp-android-r2-publish",event_name:"issue_comment",
+ actor:"gustavjung24-ops",actor_id:"269748777",
+ workflow_ref:"khuongbinhinfo-a11y/erp/.github/workflows/erp-android-publish.yml@refs/heads/main"};
+const EVIDENCE="https://github.com/khuongbinhinfo-a11y/erp/issues/46#issuecomment-";
+const RELEASE_INPUT={sourceSha:SOURCE,apkSha256:HASH,size:bytes.length,approval:EVIDENCE+"101",uat:EVIDENCE+"102",notes:"Cập nhật ERP Android 0.11.0"};
+const BASE_MANIFEST={schema:1,versionCode:9,versionName:"0.9.0",packageName:"vn.erpdistribution.erp_distribution",
+ signerSha256:SIGNER,sha256:"a".repeat(64),size:66343582,objectKey:"releases/9/erp-9.apk",
+ sourceSha:"a".repeat(40),notes:"ERP 0.9.0",releasedAt:"2026-11-29T00:00:00.000Z"};
+const LATEST="releases/latest.json", HISTORY="releases/11/manifest.json";
+function promotionStore(){
+ const objects=new Map(),timeouts=new Set(),conflicts=new Set(),writes=[];
+ const setJson=(key,value)=>{const text=JSON.stringify(value);objects.set(key,{size:Buffer.byteLength(text),
+  etag:crypto.createHash("sha256").update(text).digest("hex"),text:async()=>text});};
+ setJson(LATEST,BASE_MANIFEST);
+ objects.set("releases/11/erp-11.apk",{size:bytes.length,customMetadata:{sha256:HASH,
+  signersha256:SIGNER,sourcesha:SOURCE,versioncode:"11",versionname:"0.11.0"}});
+ const bucket={
+  head:async key=>objects.get(key)||null,get:async key=>objects.get(key)||null,
+  put:async(key,text,options)=>{
+   assert.ok(key===LATEST||key===HISTORY);
+   assert.equal(options.httpMetadata.cacheControl,"no-store");
+   writes.push(key);
+   const old=objects.get(key);
+   if(conflicts.has(key))return null;
+   if(options.onlyIf.etagDoesNotMatch==="*"&&old)return null;
+   if(options.onlyIf.etagMatches&&options.onlyIf.etagMatches!==old?.etag)return null;
+   setJson(key,JSON.parse(text));
+   if(timeouts.delete(key))throw Error("timeout after commit");
+   return objects.get(key);
+  }};
+ return {objects,timeouts,conflicts,writes,setJson,ERP_ANDROID_RELEASES:bucket,
+  latest:async()=>JSON.parse(await objects.get(LATEST).text())};
+}
+function publishRequest(token,patch={},code="11",version="0.11.0"){
+ const body=JSON.stringify({...RELEASE_INPUT,...patch});
+ return new Request(BASE+"/publish/"+code+"/"+version+"/promote",{method:"POST",body,
+  headers:{authorization:"Bearer "+token,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}});
+}
+test("stage credentials cannot promote; only owner issue-comment publisher claims",async()=>{
+ const env=promotionStore();
+ await jwtRun(async token=>assert.equal((await worker.fetch(publishRequest(token),env)).status,403));
+ for(const patch of [{actor_id:"1"},{actor:"other"},{event_name:"workflow_run"},{aud:"erp-android-r2-immutable-stage"},{ref:"refs/heads/agent/test"}])
+  await jwtRun(async token=>assert.equal((await worker.fetch(publishRequest(token),env)).status,403),{...PUBLISH_CLAIMS,...patch});
+ assert.deepEqual(env.writes,[]);
+});
+test("publisher verifies staged identity and atomically activates manifest with exact replay",async()=>{
+ await jwtRun(async token=>{
+  const env=promotionStore();
+  assert.equal((await worker.fetch(publishRequest(token,{apkSha256:"f".repeat(64)}),env)).status,409);
+  assert.equal((await worker.fetch(publishRequest(token,{uat:RELEASE_INPUT.approval}),env)).status,400);
+  assert.equal((await worker.fetch(publishRequest(token,{approval:"https://example.com"}),env)).status,400);
+  assert.deepEqual(env.writes,[]);
+  const first=await worker.fetch(publishRequest(token),env);
+  assert.equal(first.status,200);
+  const manifest=await first.json();
+  assert.equal(manifest.versionCode,11);assert.equal(manifest.sha256,HASH);
+  assert.deepEqual(await env.latest(),manifest);
+  const history=JSON.parse(await env.objects.get(HISTORY).text());
+  assert.deepEqual(history.previous,BASE_MANIFEST);
+  assert.equal(history.approval,RELEASE_INPUT.approval);
+  assert.deepEqual(env.writes,[HISTORY,LATEST]);
+  const replay=await worker.fetch(publishRequest(token),env);
+  assert.equal(replay.status,200);assert.deepEqual(await replay.json(),manifest);
+  assert.deepEqual(env.writes,[HISTORY,LATEST]);
+  assert.equal((await worker.fetch(publishRequest(token,{notes:"different"}),env)).status,409);
+ },PUBLISH_CLAIMS);
+});
+test("publisher recovers committed timeouts but never downgrades or bypasses CAS",async()=>{
+ await jwtRun(async token=>{
+  const env=promotionStore();env.timeouts.add(HISTORY);env.timeouts.add(LATEST);
+  assert.equal((await worker.fetch(publishRequest(token),env)).status,200);
+  const blocked=promotionStore();blocked.conflicts.add(LATEST);
+  assert.equal((await worker.fetch(publishRequest(token),blocked)).status,409);
+  assert.deepEqual(await blocked.latest(),BASE_MANIFEST);
+  blocked.conflicts.delete(LATEST);
+  assert.equal((await worker.fetch(publishRequest(token),blocked)).status,200);
+  const newer=promotionStore();
+  newer.setJson(LATEST,{...BASE_MANIFEST,versionCode:14,versionName:"0.14.0",objectKey:"releases/14/erp-14.apk"});
+  assert.equal((await worker.fetch(publishRequest(token),newer)).status,409);
+  assert.deepEqual(newer.writes,[]);
+ },PUBLISH_CLAIMS);
+});

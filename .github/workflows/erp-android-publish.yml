@@ -1,5 +1,7 @@
 name: ERP Android R2 publish
 on:
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       build_run_id:
@@ -39,7 +41,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'khuongbinhinfo-a11y/erp'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'khuongbinhinfo-a11y/erp'
     runs-on: ubuntu-latest
     environment: android-r2-publish
     env:
@@ -90,3 +92,39 @@ jobs:
           python -m pip install 'boto3>=1.36,<2'
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           python apps/flutter/platform/publish_android_release.py --apk signed/erp.apk --tools "$tools" --sha "$APPROVED_SHA" --code "$BUILD_NUMBER" --version "$VERSION_NAME" --notes "$NOTES" --approval "$OWNER_APPROVAL" --uat "$UAT_EVIDENCE"
+
+  publish-oidc:
+    if: >-
+      github.repository == 'khuongbinhinfo-a11y/erp' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.number == 46 &&
+      !github.event.issue.pull_request &&
+      github.event.comment.user.id == 269748777 &&
+      github.event.comment.user.login == 'gustavjung24-ops' &&
+      github.triggering_actor == 'gustavjung24-ops' &&
+      startsWith(github.event.comment.body, '/erp-android-publish ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: android-r2-publish
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify approved signed source, device UAT, backend and full APK; promote latest by CAS and smoke
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s apps/flutter/platform -p test_android_publish_request.py -v
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          python3 apps/flutter/platform/android_publish_request.py "$tools"
