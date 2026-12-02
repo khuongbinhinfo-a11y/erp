@@ -1,4 +1,6 @@
 import copy
+import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 import android_publish_request as publish
@@ -81,6 +83,86 @@ class PublishGate(unittest.TestCase):
             responses = copy.deepcopy(ready); responses[index] = value
             with mock.patch.object(publish,"get_json",side_effect=responses), self.assertRaises(ValueError):
                 publish.verify_backend(BACKEND_SHA)
+
+
+
+class AuthenticatedUpdateSmoke(unittest.TestCase):
+    def setUp(self):
+        self.release = {"versionCode":13, "versionName":"0.13.0", "packageName":publish.PACKAGE,
+                        "sha256":APK_SHA, "signerSha256":publish.SIGNER, "size":2000}
+        self.headers = {"Authorization": "Bearer " + "a" * 43}
+        self.path = "/v1/app/releases/download?versionCode=13&expires=1234567890&ticket=" + "b" * 64
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.apk = Path(self.temp.name) / "synthetic.apk"
+        self.apk.write_bytes(b"x" * 1990 + b"0123456789")
+
+    def download(self, *, status=206, tail=b"0123456789", content_range="bytes 1990-1999/2000"):
+        result = mock.MagicMock()
+        response = result.__enter__.return_value
+        response.status = status
+        response.headers = {"Content-Range":content_range, "Content-Length":"10",
+                            "Content-Type":"application/vnd.android.package-archive"}
+        response.read.return_value = tail
+        return result
+
+    def test_auth_latest_ticket_exact_range_and_bytes(self):
+        with mock.patch.object(publish,"get_json",return_value={"release":self.release}) as latest, \
+             mock.patch.object(publish,"json_post",return_value={"path":self.path}) as ticket, \
+             mock.patch.object(publish,"request",return_value=self.download()) as download:
+            publish.authenticated_update_smoke(self.headers,self.release,self.apk)
+            latest.assert_called_once_with(publish.API+"/v1/app/releases/latest",headers=self.headers,limit=16384)
+            ticket.assert_called_once_with("/v1/app/releases/ticket",{"versionCode":13},self.headers)
+            download.assert_called_once_with(publish.API+self.path,headers={**self.headers,"Range":"bytes=1990-"})
+
+    def test_reject_wrong_release_and_untrusted_ticket_before_download(self):
+        with mock.patch.object(publish,"get_json",return_value={"release":{**self.release,"versionCode":9}}), \
+             mock.patch.object(publish,"json_post") as ticket, self.assertRaises(ValueError):
+            publish.authenticated_update_smoke(self.headers,self.release,self.apk)
+            ticket.assert_not_called()
+        for path in ("https://evil.invalid"+self.path, "//evil.invalid"+self.path,
+                     self.path+"&ticket="+"b"*64, self.path.replace("versionCode=13","versionCode=9"),
+                     self.path.replace("/download","/elsewhere")):
+            with mock.patch.object(publish,"get_json",return_value={"release":self.release}), \
+                 mock.patch.object(publish,"json_post",return_value={"path":path}), \
+                 mock.patch.object(publish,"request") as download:
+                with self.assertRaises(ValueError):
+                    publish.authenticated_update_smoke(self.headers,self.release,self.apk)
+                download.assert_not_called()
+
+    def test_reject_failed_download_wrong_range_or_bytes(self):
+        for response in (self.download(status=200),self.download(tail=b"x"*10),
+                         self.download(content_range="bytes 0-9/2000")):
+            with mock.patch.object(publish,"get_json",return_value={"release":self.release}), \
+                 mock.patch.object(publish,"json_post",return_value={"path":self.path}), \
+                 mock.patch.object(publish,"request",return_value=response), self.assertRaises(ValueError):
+                publish.authenticated_update_smoke(self.headers,self.release,self.apk)
+
+    def test_required_credentials_and_staff_scope(self):
+        with self.assertRaises(ValueError):
+            publish.smoke_credentials({})
+        with self.assertRaises(ValueError):
+            publish.smoke_credentials({"ERP_BOOTSTRAP_ADMIN_PASSWORD":"test",
+                "ERP_ANDROID_SMOKE_STAFF_LOGIN":"admin","ERP_ANDROID_SMOKE_STAFF_PASSWORD":"test"})
+        session = {"token":"a"*43,"actorId":"staff"}
+        identity = {"actorId":"staff","installationId":"tenant","loginName":"staff",
+                    "grants":[{"permission":"identity.roles.manage"}]}
+        with mock.patch.object(publish,"json_post",side_effect=[session,{"signedOut":True}]) as post, \
+             mock.patch.object(publish,"get_json",return_value=identity), self.assertRaises(ValueError):
+            with publish.smoke_session(("staff","test"),admin=False):
+                self.fail("elevated account accepted as staff")
+        post.assert_called_with("/v1/auth/logout",{},self.headers)
+
+    def test_sessions_revoke_even_after_smoke_failure(self):
+        session = {"token":"a"*43,"actorId":"staff"}
+        identity = {"actorId":"staff","installationId":"tenant","loginName":"staff",
+                    "grants":[{"permission":"catalog.read"}]}
+        with mock.patch.object(publish,"json_post",side_effect=[session,{"signedOut":True}]) as post, \
+             mock.patch.object(publish,"get_json",return_value=identity):
+            with self.assertRaisesRegex(ValueError,"smoke failed"):
+                with publish.smoke_session(("staff","test"),admin=False):
+                    raise ValueError("smoke failed")
+        post.assert_called_with("/v1/auth/logout",{},self.headers)
 
 
 if __name__ == "__main__":

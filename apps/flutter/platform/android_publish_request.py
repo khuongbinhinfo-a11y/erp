@@ -4,6 +4,7 @@ The signed/staged bytes are reused. No build, key rotation, database writes, or
 manual latest.json writes. A real device UAT comment and distinct owner command
 are mandatory; the protected Worker is the only writer on this route.
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -181,6 +182,103 @@ def check_range(url, apk, size, expected_hash):
                 response.read(11) == tail, "PUBLISH_APK_RANGE_MISMATCH")
 
 
+
+def smoke_credentials(env):
+    admin_password = env.get("ERP_BOOTSTRAP_ADMIN_PASSWORD", "")
+    staff_login = env.get("ERP_ANDROID_SMOKE_STAFF_LOGIN", "")
+    staff_password = env.get("ERP_ANDROID_SMOKE_STAFF_PASSWORD", "")
+    require(bool(admin_password.strip()) and bool(staff_password.strip()) and
+            3 <= len(staff_login) <= 120 and staff_login.casefold() != "admin",
+            "PUBLISH_PROTECTED_SMOKE_CREDENTIALS_REQUIRED")
+    return ("admin", admin_password), (staff_login, staff_password)
+
+
+def json_post(path, data, headers=None):
+    return get_json(API + path, method="POST", data=json.dumps(data).encode(),
+                    headers={"Content-Type": "application/json", **(headers or {})}, limit=16384)
+
+
+@contextmanager
+def smoke_session(credentials, admin):
+    login, password = credentials
+    response = json_post("/v1/auth/login", {"loginName": login, "password": password})
+    session_token = response.get("token")
+    require(isinstance(session_token, str) and
+            re.fullmatch(r"[A-Za-z0-9_-]{43}", session_token) is not None,
+            "PUBLISH_SMOKE_SESSION_INVALID")
+    headers = {"Authorization": "Bearer " + session_token}
+    try:
+        identity = get_json(API + "/v1/auth/session", headers=headers, limit=65536)
+        grants = identity.get("grants")
+        require(isinstance(identity.get("actorId"), str) and
+                identity["actorId"] == response.get("actorId") and
+                isinstance(identity.get("installationId"), str) and
+                identity.get("loginName") == login and isinstance(grants, list) and bool(grants) and
+                all(isinstance(grant, dict) and isinstance(grant.get("permission"), str) for grant in grants),
+                "PUBLISH_SMOKE_IDENTITY_INVALID")
+        permissions = {grant["permission"] for grant in grants}
+        elevated = {"identity.users.read", "identity.users.manage", "identity.roles.manage"}
+        require(("identity.roles.manage" in permissions if admin else not permissions.intersection(elevated)),
+                "PUBLISH_SMOKE_ROLE_MISMATCH")
+        yield headers, identity["actorId"], identity["installationId"]
+    finally:
+        # Revoke the exact short-lived smoke session; never print token or response body.
+        result = json_post("/v1/auth/logout", {}, headers)
+        require(result.get("signedOut") is True, "PUBLISH_SMOKE_LOGOUT_FAILED")
+
+
+def authenticated_update_smoke(headers, expected, apk=None):
+    # Native updater deliberately sends no Origin header. Validate every release
+    # identity field exposed by the actual authenticated API, not merely HTTP 200.
+    release = get_json(API + "/v1/app/releases/latest", headers=headers, limit=16384).get("release")
+    fields = ("versionCode", "versionName", "packageName", "sha256", "signerSha256", "size")
+    require(isinstance(release, dict) and all(k in expected and release.get(k) == expected[k] for k in fields)
+            and release.get("packageName") == PACKAGE and release.get("signerSha256") == SIGNER and
+            type(release.get("versionCode")) is int and type(release.get("size")) is int and
+            1000 < release["size"] <= MAX_APK, "PUBLISH_AUTHENTICATED_LATEST_MISMATCH")
+    ticket = json_post("/v1/app/releases/ticket", {"versionCode": release["versionCode"]}, headers)
+    path = ticket.get("path")
+    # Never send a bearer token to an external host, redirect, arbitrary route,
+    # duplicate query parameters, or a different release.
+    require(isinstance(path, str) and len(path) <= 512, "PUBLISH_AUTHENTICATED_TICKET_INVALID")
+    parsed = urllib.parse.urlsplit(path)
+    query = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
+    require(not parsed.scheme and not parsed.netloc and not parsed.fragment and
+            parsed.path == "/v1/app/releases/download" and
+            set(query) == {"versionCode", "expires", "ticket"} and
+            query["versionCode"] == [str(release["versionCode"])] and
+            len(query["expires"]) == 1 and re.fullmatch(r"[0-9]{1,12}", query["expires"][0]) is not None and
+            len(query["ticket"]) == 1 and SHA64.fullmatch(query["ticket"][0]) is not None,
+            "PUBLISH_AUTHENTICATED_TICKET_INVALID")
+    size = release["size"]
+    offset = size - 10
+    with request(API + path, headers={**headers, "Range": f"bytes={offset}-"}) as response:
+        require(response.status == 206 and
+                response.headers.get("Content-Range") == f"bytes {offset}-{size - 1}/{size}" and
+                response.headers.get("Content-Length") == "10" and
+                response.headers.get("Content-Type", "").split(";")[0] == "application/vnd.android.package-archive",
+                "PUBLISH_AUTHENTICATED_DOWNLOAD_INVALID")
+        tail = response.read(11)
+    require(len(tail) == 10, "PUBLISH_AUTHENTICATED_DOWNLOAD_INVALID")
+    if apk is not None:
+        with apk.open("rb") as source:
+            source.seek(offset)
+            require(source.read(10) == tail, "PUBLISH_AUTHENTICATED_DOWNLOAD_BYTES_MISMATCH")
+
+
+def smoke_updaters(credentials, candidate, staff_release, apk):
+    # Both accounts are validated before any manifest write. Staff must currently
+    # see the public release, not an owner-only canary. After promotion both must
+    # see the candidate, obtain their own ticket and read the exact candidate tail.
+    with smoke_session(credentials[0], admin=True) as admin:
+        with smoke_session(credentials[1], admin=False) as staff:
+            require(admin[1] != staff[1] and admin[2] == staff[2],
+                    "PUBLISH_SMOKE_ACCOUNTS_NOT_DISTINCT")
+            authenticated_update_smoke(admin[0], candidate, apk)
+            authenticated_update_smoke(staff[0], staff_release,
+                                       apk if staff_release["versionCode"] == candidate["versionCode"] else None)
+
+
 def token():
     url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
     query = "&" if "?" in url else "?"
@@ -209,6 +307,7 @@ def main(tools):
     apk_hash = uat["apkSha256"]
     key = f"releases/{code}/erp-{code}.apk"
     url = DOWNLOAD + "/" + key
+    credentials = smoke_credentials(e)
     verify_backend(backend_sha)
     with tempfile.TemporaryDirectory(prefix="erp-verified-release-") as folder:
         apk = Path(folder) / "erp.apk"
@@ -216,6 +315,11 @@ def main(tools):
         subprocess.run(["bash", "apps/flutter/platform/verify_android_signed.sh", str(apk), tools,
                         PACKAGE, code, version, SIGNER], check=True)
         check_range(url, apk, size, apk_hash)
+        candidate = {"versionCode": int(code), "versionName": version, "packageName": PACKAGE,
+                     "signerSha256": SIGNER, "sha256": apk_hash, "size": size}
+        active = get_json(DOWNLOAD + "/releases/latest.json", limit=16384)
+        smoke_updaters(credentials, candidate, active, apk)
+        print("ERP_ANDROID_AUTHENTICATED_PRE_PROMOTION_PASS", flush=True)
         # Recheck exact main, approval, UAT and live backend immediately before the write.
         assert_main(context_sha)
         require(validate_evidence(event, args, github_issue_comment) == uat, "PUBLISH_UAT_CHANGED")
@@ -237,6 +341,8 @@ def main(tools):
         require(current == manifest, "PUBLISH_PUBLIC_LATEST_MISMATCH")
         check_range(url, apk, size, apk_hash)
         verify_backend(backend_sha)
+        smoke_updaters(credentials, candidate, candidate, apk)
+        print("ERP_ANDROID_AUTHENTICATED_ADMIN_STAFF_UPDATE_PASS", flush=True)
         print("ERP_ANDROID_APK_AND_LATEST_PASS " + json.dumps(expected, ensure_ascii=False), flush=True)
         print("PHYSICAL_ADMIN_AND_STAFF_POST_PROMOTION_UAT_STILL_REQUIRED", flush=True)
 

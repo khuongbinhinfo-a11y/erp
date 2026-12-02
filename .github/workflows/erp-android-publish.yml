@@ -123,6 +123,9 @@ jobs:
       - name: Verify approved signed source, device UAT, backend and full APK; promote latest by CAS and smoke
         env:
           GH_TOKEN: ${{ github.token }}
+          ERP_BOOTSTRAP_ADMIN_PASSWORD: ${{ secrets.ERP_BOOTSTRAP_ADMIN_PASSWORD }}
+          ERP_ANDROID_SMOKE_STAFF_LOGIN: ${{ secrets.ERP_ANDROID_SMOKE_STAFF_LOGIN }}
+          ERP_ANDROID_SMOKE_STAFF_PASSWORD: ${{ secrets.ERP_ANDROID_SMOKE_STAFF_PASSWORD }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s apps/flutter/platform -p test_android_publish_request.py -v
