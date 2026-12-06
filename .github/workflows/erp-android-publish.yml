@@ -39,7 +39,7 @@ jobs:
           python-version: '3.12'
       - name: Verify release gate regressions before accessing protected secrets
         run: python3 -m unittest discover -s apps/flutter/platform -p test_android_publish_request.py -v
-      - name: Verify approved signed source, device UAT, backend and full APK; promote latest by CAS and smoke
+      - name: Verify owner-approved signed run, stage or reuse APK, CAS latest and authenticated smoke
         env:
           GH_TOKEN: ${{ github.token }}
           ERP_BOOTSTRAP_ADMIN_PASSWORD: ${{ secrets.ERP_BOOTSTRAP_ADMIN_PASSWORD }}

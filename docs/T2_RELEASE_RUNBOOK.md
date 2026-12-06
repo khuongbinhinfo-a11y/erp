@@ -1,5 +1,7 @@
 # T2 — quy trình phát hành Android/PWA/offline
 
+> **Quyết định owner mới nhất 06/12/2026 (ưu tiên hơn các gate UAT trước promotion lịch sử bên dưới):** theo [ANDROID_RELEASE_SOP.md](ANDROID_RELEASE_SOP.md), chỉ một lệnh owner-approved gắn signed run, APK SHA256 và backend live SHA. Ký/stage/readback/smoke trước CAS, tự cập nhật latest, smoke authenticated sau CAS, rồi UAT admin + staff máy thật. Không cần attestation UAT trước activation; UAT vẫn bắt buộc để DONE. Không tự ghi PASS, không bỏ CI/Codex/owner approval/smoke.
+
 Trạng thái tài liệu: quy trình và acceptance, **không phải chứng nhận đã phát hành**. Baseline repo phụ `c9d1eab87b549abe4a490bd4d3af2c81a49e1964`; repo chính `0b75cbeaed743815812f8d1bc5f10791e75ede53`. Không đổi migration 0022. Đọc AGENTS và Master Plan §6.1.
 
 ## Đối chiếu tham khảo (read-only)
