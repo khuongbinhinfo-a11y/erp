@@ -94,10 +94,11 @@ async function promote(request,bucket,code,version){
   if(new TextEncoder().encode(raw).length!==length)return fail(400,"Invalid manifest length");
   p=JSON.parse(raw);
  }catch{return fail(400,"Invalid JSON")}
- if(!exactKeys(p,["sourceSha","apkSha256","size","approval","uat","notes"])||
+ if(!exactKeys(p,["sourceSha","apkSha256","size","approval","signedRunId","backendSha","notes"])||
   typeof p.sourceSha!=="string"||!SHA40.test(p.sourceSha)||typeof p.apkSha256!=="string"||!HEX.test(p.apkSha256)||
-  !Number.isSafeInteger(p.size)||p.size<1||p.size>MAX||typeof p.approval!=="string"||typeof p.uat!=="string"||
-  !EVIDENCE.test(p.approval)||!EVIDENCE.test(p.uat)||p.approval===p.uat||
+  !Number.isSafeInteger(p.size)||p.size<1||p.size>MAX||typeof p.approval!=="string"||
+  !EVIDENCE.test(p.approval)||typeof p.signedRunId!=="string"||!(/^[1-9][0-9]{0,19}$/).test(p.signedRunId)||
+  typeof p.backendSha!=="string"||!SHA40.test(p.backendSha)||
   typeof p.notes!=="string"||!p.notes.trim()||p.notes.length>4000)return fail(400,"Invalid approved release");
  const key="releases/"+code+"/erp-"+code+".apk", historyKey="releases/"+code+"/manifest.json";
  if(!same(await bucket.head(key),p.apkSha256,p.size,p.sourceSha,code,version))
@@ -115,7 +116,8 @@ async function promote(request,bucket,code,version){
  if(already&&!prior)return fail(409,"Active release has no immutable history");
  const previous=already?prior.value.previous:old.value;
  if(!validManifest(previous)||previous.versionCode>=Number(code))return fail(409,"Invalid release history");
- const history={...manifest,approval:p.approval,uat:p.uat,previous};
+ const history={...manifest,approval:p.approval,signedRunId:p.signedRunId,backendSha:p.backendSha,
+  deviceUat:"PENDING_POST_RELEASE",previous};
  if(prior&&!equal(prior.value,history))return fail(409,"Immutable version history conflict");
  if(!prior)await putJson(bucket,historyKey,history,{etagDoesNotMatch:"*"},65536);
  if(!already)await putJson(bucket,LATEST,manifest,{etagMatches:old.etag},16384);
@@ -142,7 +144,11 @@ export default {async fetch(request,env){
  if(!env.ERP_ANDROID_RELEASES)return fail(503,"R2 unavailable");
  const token=/^Bearer ([A-Za-z0-9._-]+)$/.exec(request.headers.get("authorization")||"")?.[1];
  if(!token)return fail(401,"OIDC required");
- try{await verifyOidc(token)}catch{return fail(403,"GitHub OIDC denied")}
+ // The owner-approved publisher can also stage the exact signed artifact in
+ // the same job. Staging credentials still cannot authorize promotion.
+ try{await verifyOidc(token)}catch{
+  try{await verifyOidc(token,true)}catch{return fail(403,"GitHub OIDC denied")}
+ }
  const source=request.headers.get("x-erp-source-sha")||"";
  if(!SHA40.test(source))return fail(400,"Invalid APK source SHA");
  const key=`releases/${code}/erp-${code}.apk`,bucket=env.ERP_ANDROID_RELEASES;
