@@ -24,7 +24,7 @@ from publish_android_release import OWNER_LOGIN, OWNER_ID, github_issue_comment
 
 API = "https://gh30k50bvsc0o9298w9leivf.sin.prisma.build"
 DOWNLOAD = "https://erp-android-download.gustavjung24.workers.dev"
-PUBLISH = "https://erp-android-r2-immutable-stage.gustavjung24.workers.dev"
+PUBLISH = "https://erp-android-r2-immutable-stage-aux.gustavjung24.workers.dev"
 AUDIENCE = "erp-android-r2-publish"
 SIGNER = "545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028"
 PACKAGE = "vn.erpdistribution.erp_distribution"
