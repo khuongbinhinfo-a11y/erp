@@ -33,7 +33,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SIGNER: '545d17fc51c8d24de4d73cb84ff7c3953f79c7d14efc7ada29b7075110d0c028'
-      UPLOADER: 'https://erp-android-r2-immutable-stage.gustavjung24.workers.dev'
+      UPLOADER: 'https://erp-android-r2-immutable-stage-aux.gustavjung24.workers.dev'
     steps:
       - uses: actions/checkout@v4
         with:
