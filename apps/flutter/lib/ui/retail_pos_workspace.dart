@@ -403,7 +403,10 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   }
   Future<void> _openShift()async{
     final branch=_branch,warehouse=_warehouse;
-    if(branch==null||warehouse==null||_busyAction)return;
+    if(branch==null||warehouse==null||_shift!=null||!_canConfigure)return;
+    final generation=_generation,token=widget.session.token,actor=widget.session.actorId;
+    bool current()=>mounted&&generation==_generation&&widget.session.token==token&&
+      widget.session.actorId==actor&&_branch==branch&&_warehouse==warehouse;
     final counter=TextEditingController(text:'Quầy chính');
     final opening=TextEditingController(text:'0');
     final form=await showDialog<Map<String,String>>(context:context,builder:(ctx)=>AlertDialog(
@@ -421,50 +424,138 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         }),child:const Text('Mở ca')),
       ]));
     counter.dispose();opening.dispose();
-    if(form==null)return;
+    if(form==null||!current()||!_canConfigure)return;
+    if(form['counterName']==null||form['counterName']!.isEmpty||
+       form['counterName']!.length>80||
+       BigInt.tryParse(form['openingCash']??'')==null||
+       BigInt.parse(form['openingCash']!)<BigInt.zero){
+      setState(()=>_posError='Tên quầy hoặc tiền mặt đầu ca không hợp lệ.');
+      return;
+    }
     setState((){_busyAction=true;_posError=null;});
     try{
-      await widget.client.posOpenShift(widget.session.token,{
-        'branchId':branch,'warehouseId':warehouse,...form},key:'pos-shift-'+_nonce());
-      if(mounted)await _loadPosState(_generation);
-    }on ErpApiError catch(e){if(mounted){
-      setState(()=>_posError=e.message);
-      await _loadPosState(_generation);
-    }}catch(_){if(mounted)setState(()=>_posError='Không mở được ca. Hãy kiểm tra lại trạng thái ca.');}
-    finally{if(mounted)setState(()=>_busyAction=false);}
+      // The original open request can have committed while another device was
+      // refreshing this screen. Never create a second open-shift intent blindly.
+      final existing=await widget.client.posCurrentShift(token,branch,warehouse);
+      if(!current())return;
+      if(existing!=null){
+        setState(()=>_shift=existing);
+        setState(()=>_posError='Đã có ca đang mở trên máy chủ. Kiểm tra ca trước khi thao tác.');
+        return;
+      }
+      final intent={'branchId':branch,'warehouseId':warehouse,...form};
+      final key='pos-shift-'+_nonce();
+      try{
+        await widget.client.posOpenShift(token,intent,key:key);
+      }on ErpApiError catch(e){
+        if(!current())return;
+        // A conflict may mean another device opened this actor's shift.
+        await _reconcileOpenShift(generation,branch,warehouse,token,form,e.message);
+        return;
+      }catch(_){
+        if(!current())return;
+        await _reconcileOpenShift(generation,branch,warehouse,token,form,
+          'Không nhận được xác nhận mở ca.');
+        return;
+      }
+      if(current())await _loadPosState(generation);
+    }on ErpApiError catch(e){
+      if(current())setState(()=>_posError=e.message+
+        '; không gửi lệnh mở ca khi chưa kiểm tra được trạng thái.');
+    }catch(_){
+      if(current())setState(()=>_posError=
+        'Không kết nối được trạng thái ca. Chưa gửi lệnh mở ca.');
+    }finally{
+      if(current())setState(()=>_busyAction=false);
+    }
+  }
+
+  Future<void> _reconcileOpenShift(int generation,String branch,String warehouse,
+      String token,Map<String,String> form,String reason)async{
+    bool current()=>mounted&&generation==_generation&&widget.session.token==token&&
+      _branch==branch&&_warehouse==warehouse;
+    Map<String,dynamic>? server;
+    try{server=await widget.client.posCurrentShift(token,branch,warehouse);}
+    catch(_){
+      if(current())setState(()=>_posError=
+        '$reason Chưa đọc lại được ca trên máy chủ; không gửi lại tự động.');
+      return;
+    }
+    if(!current())return;
+    setState((){
+      _shift=server;
+      _posError=server==null
+        ? '$reason Máy chủ chưa thấy ca đang mở; kiểm tra lại trước khi thử lần nữa.'
+        : erpRetailShiftOpeningMatches(server,
+            counterName:form['counterName'],openingCash:form['openingCash'])
+          ? 'Máy chủ đã có ca khớp yêu cầu. Kiểm tra ca trước khi tiếp tục.'
+          : 'Máy chủ có ca đang mở với thông tin khác. Không mở thêm ca.';
+    });
   }
   Future<void> _closeShift()async{
     final shiftId=_shift?['id']?.toString(),branch=_branch,warehouse=_warehouse;
-    if(shiftId==null||branch==null||warehouse==null||_busyAction||_pendingCheckout!=null)return;
-    final closing=TextEditingController(text:_shift?['expectedCash']?.toString()??'0');
-    final count=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('Đóng ca và đối soát tiền mặt'),
-      content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Tiền mặt dự kiến: '+erpVndText(_shift?['expectedCash'])),
-        TextField(controller:closing,keyboardType:TextInputType.number,
-          inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
-          decoration:const InputDecoration(labelText:'Tiền mặt kiểm đếm')),
-      ]),
-      actions:[
-        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,erpNumberCanonical(closing.text)),
-          child:const Text('Xác nhận đóng ca')),
-      ]));
-    closing.dispose();
-    if(count==null)return;
-    setState(()=>_busyAction=true);
+    if(shiftId==null||branch==null||warehouse==null||_busyAction||
+       _pendingCheckout!=null||!_canConfigure)return;
+    final generation=_generation,token=widget.session.token;
+    bool current()=>mounted&&_generation==generation&&widget.session.token==token&&
+      _branch==branch&&_warehouse==warehouse;
+    setState((){_busyAction=true;_posError=null;});
     try{
-      final result=await widget.client.posCloseShift(widget.session.token,shiftId,{
-        'branchId':branch,'warehouseId':warehouse,'closingCash':count,
-      },key:'pos-close-'+_nonce());
-      if(mounted){
-        setState(()=>_shift=null);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
-          'Đã đóng ca. Chênh lệch: '+erpVndText(result['variance']))));
+      // Refetch server ledger-derived expected cash, never trust a cached shift.
+      final fresh=await widget.client.posCurrentShift(token,branch,warehouse);
+      if(!current())return;
+      if(fresh==null||fresh['id']!=shiftId){
+        await _loadPosState(generation);
+        if(current())setState(()=>_posError='Ca bán đã thay đổi. Kiểm tra lại trước khi đóng.');
+        return;
       }
-    }on ErpApiError catch(e){if(mounted)setState(()=>_posError=e.message);}
-    catch(_){if(mounted)setState(()=>_posError='Không đóng được ca. Kiểm tra kết nối.');}
-    finally{if(mounted)setState(()=>_busyAction=false);}
+      final expected=fresh['expectedCash'];
+      if(expected is! String||BigInt.tryParse(expected)==null){
+        setState(()=>_posError='Không xác minh được tiền mặt dự kiến từ máy chủ.');
+        return;
+      }
+      final closing=TextEditingController(text:erpRetailShiftCountSuggestion(expected));
+      final count=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Đóng ca và đối soát tiền mặt'),
+        content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Tiền mặt dự kiến (đã tải lại): '+erpVndText(expected)),
+          TextField(controller:closing,keyboardType:TextInputType.number,
+            inputFormatters:const [ErpGroupedNumberFormatter(maxIntegerDigits:16,maxFractionDigits:0)],
+            decoration:const InputDecoration(labelText:'Tiền mặt kiểm đếm')),
+        ]),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,erpNumberCanonical(closing.text)),
+            child:const Text('Xác nhận đóng ca')),
+        ]));
+      closing.dispose();
+      if(count==null||!current())return;
+      final physicalCash=BigInt.tryParse(count);
+      if(physicalCash==null||physicalCash<BigInt.zero){
+        setState(()=>_posError='Tiền mặt kiểm đếm phải là số nguyên không âm.');
+        return;
+      }
+      // A lost ACK retries the same shift and same intent, never a new nonce.
+      final result=await widget.client.posCloseShift(token,shiftId,{
+        'branchId':branch,'warehouseId':warehouse,'closingCash':count,
+      },key:erpRetailShiftCloseKey(shiftId));
+      if(!current())return;
+      await _loadPosState(generation);
+      if(current())ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+        'Đã đóng ca. Chênh lệch: '+erpVndText(result['variance']))));
+    }on ErpApiError catch(e){
+      if(current()){
+        await _loadPosState(generation);
+        if(current())setState(()=>_posError=e.message+
+          '; hãy đối soát trạng thái ca trên máy chủ trước khi thử lại.');
+      }
+    }catch(_){
+      if(current()){
+        await _loadPosState(generation);
+        if(current())setState(()=>_posError=
+          'Chưa xác nhận được kết quả đóng ca. Đã tải lại trạng thái, không gửi lại tự động.');
+      }
+    }finally{if(current())setState(()=>_busyAction=false);}
   }
   Future<void> _checkoutDialog()async{
     if(!_canSettle||_paymentDialogOpen)return;
@@ -657,7 +748,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
   Future<void> _showReceipt(Map<String,dynamic> receipt)async{
     if(!mounted)return;
     final label='Phiếu bán '+(receipt['documentNo']?.toString()??'');
-    await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+    final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(label),content:Column(mainAxisSize:MainAxisSize.min,
       crossAxisAlignment:CrossAxisAlignment.start,children:[
         const Text('Đã thanh toán và giao hàng tại quầy.'),
@@ -665,8 +756,26 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         Text('Tiền mặt nhận: '+erpVndText(receipt['cashReceived'])),
         Text('Chuyển khoản: '+erpVndText(receipt['bankAmount'])),
         Text('Tiền trả lại: '+erpVndText(receipt['changeDue'])),
+        if(receipt['returnStatus']=='PARTIAL'||receipt['returnStatus']=='RETURNED')
+          Text('Tổng tiền đã hoàn: '+erpVndText(receipt['returnedAmount'])),
+        if(receipt['partialReturns'] is List)
+          ...(receipt['partialReturns'] as List).whereType<Map>().map((r)=>
+            Text('Lần hoàn ${r['sequence']}: ${erpVndText(r['amount'])} '+
+              (r['refundMethod']=='CASH'?'(tiền mặt)':'(chuyển khoản)'))),
       ]),
       actions:[
+        if(receipt['returnId']==null&&receipt['returnStatus']!='PARTIAL'&&
+            receipt['returnStatus']!='RETURNED'&&_shift!=null&&!_busyAction&&_canConfigure)
+          TextButton.icon(
+            key:const ValueKey('pos-return-from-receipt'),
+            onPressed:()=>Navigator.pop(ctx,'return'),
+            icon:const Icon(Icons.assignment_return_outlined),label:const Text('Hoàn toàn bộ')),
+        if(receipt['lines'] is List&&receipt['returnId']==null&&
+           receipt['returnStatus']!='RETURNED'&&_shift!=null&&!_busyAction&&_canConfigure)
+          TextButton.icon(
+            key:const ValueKey('pos-partial-return-from-receipt'),
+            onPressed:()=>Navigator.pop(ctx,'partial'),
+            icon:const Icon(Icons.assignment_return_outlined),label:const Text('Hoàn theo dòng')),
         if(erpAndroidUpdateSupported)TextButton.icon(
           onPressed:(){Navigator.pop(ctx);unawaited(_printReceipt(receipt));},
           icon:const Icon(Icons.print_outlined),label:const Text('In phiếu')),
@@ -677,6 +786,8 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         },child:const Text('Sao chép phiếu')),
         FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng')),
       ]));
+    if(action=='return'&&mounted)await _returnSale(receipt);
+    if(action=='partial'&&mounted)await _returnPartialSale(receipt);
   }
   Future<void> _showHistory()async{
     final branch=_branch,warehouse=_warehouse;
@@ -696,7 +807,8 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                 return ListTile(
                   leading:Icon(returned?Icons.assignment_return_outlined:Icons.receipt_long_outlined),
                   title:Text(item['documentNo']?.toString()??'Phiếu bán'),
-                  subtitle:Text(returned?'Đã hoàn hàng':'Đã thanh toán'),
+                  subtitle:Text(returned?'Đã hoàn hàng':item['partiallyReturned']==true?
+                     'Đã hoàn một phần':'Đã thanh toán'),
                   trailing:Text(erpVndText(item['total'])),
                   onTap:()async{
                     Navigator.pop(ctx);
@@ -704,7 +816,7 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
                       final receipt=await widget.client.posReceipt(widget.session.token,
                         branch,warehouse,item['id'] as String);
                       if(!mounted||branch!=_branch||warehouse!=_warehouse)return;
-                      setState(()=>_lastReceipt=receipt);
+                      setState((){_lastReceipt=receipt;_busyAction=false;});
                       await _showReceipt(receipt);
                     }on ErpApiError catch(e){
                       if(mounted)setState(()=>_posError=e.message);
@@ -717,9 +829,23 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
     catch(_){if(mounted)setState(()=>_posError='Không tải được lịch sử quầy.');}
     finally{if(mounted)setState(()=>_busyAction=false);}
   }
-  Future<void> _returnLastSale()async{
-    final receipt=_lastReceipt,branch=_branch,warehouse=_warehouse,shift=_shift;
-    if(receipt==null||receipt['returnId']!=null||branch==null||warehouse==null||shift==null||_busyAction)return;
+  Future<void> _returnLastSale()async=>_returnSale(_lastReceipt);
+
+  // T6-B: do not submit a new refund identity after a lost network ACK.
+  // The original checkout ID remains the idempotency key across app restarts.
+  Future<void> _returnSale(Map<String,dynamic>? receipt)async{
+    final branch=_branch,warehouse=_warehouse,shift=_shift;
+    if(receipt==null||receipt['returnId']!=null||
+       receipt['returnStatus']=='PARTIAL'||receipt['returnStatus']=='RETURNED'||
+       branch==null||warehouse==null||
+       shift==null||_busyAction||!_canConfigure)return;
+    final checkoutId=receipt['id'];
+    String key;
+    try{key=erpRetailReturnKey(checkoutId);}
+    on FormatException{
+      if(mounted)setState(()=>_posError='Phiếu bán không hợp lệ. Không thể hoàn hàng.');
+      return;
+    }
     final method=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Hoàn trả toàn bộ giao dịch'),
       content:Text('Hoàn hàng về kho và hoàn '+erpVndText(receipt['total'])+
@@ -729,21 +855,188 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
         TextButton(onPressed:()=>Navigator.pop(ctx,'CASH'),child:const Text('Hoàn tiền mặt')),
         TextButton(onPressed:()=>Navigator.pop(ctx,'BANK_TRANSFER'),child:const Text('Hoàn chuyển khoản')),
       ]));
-    if(method==null)return;
+    if(method==null||!mounted||branch!=_branch||warehouse!=_warehouse||
+       shift['id']!=_shift?['id']||!_canConfigure)return;
+    final generation=_generation,token=widget.session.token;
+    bool current()=>mounted&&generation==_generation&&widget.session.token==token&&
+      branch==_branch&&warehouse==_warehouse;
     setState(()=>_busyAction=true);
+    String? failure;
     try{
-      final result=await widget.client.posReturn(widget.session.token,{
+      await widget.client.posReturn(token,{
         'branchId':branch,'warehouseId':warehouse,'shiftId':shift['id'],
-        'checkoutId':receipt['id'],'refundMethod':method,
-      },key:'pos-return-'+_nonce());
-      if(mounted){setState((){_lastReceipt=null;++_factsRevision;});
+        'checkoutId':checkoutId,'refundMethod':method,
+      },key:key);
+    }on ErpApiError catch(e){failure=e.message;}
+    catch(_){failure='Mất kết nối sau khi gửi hoàn hàng.';}
+    // Read authoritative posted return, not a local timeout or guessed ACK.
+    // A different cashier/refund method cannot masquerade as this receipt.
+    Map<String,dynamic>? readback;
+    try{
+      readback=await widget.client.posReceipt(token,branch,warehouse,checkoutId as String);
+    }catch(_){/* Keep the uncertain state visible; never report success. */}
+    if(current()){
+      final verified=erpRetailReturnReadbackMatches(readback,
+        checkoutId:checkoutId,actorId:widget.session.actorId,shiftId:shift['id'],
+        refundMethod:method,amount:receipt['total']);
+      if(verified&&readback!=null){
+        setState((){_lastReceipt=readback;++_factsRevision;_posError=null;});
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
-          'Đã hoàn hàng và ghi nhận hoàn '+erpVndText(result['amount']))));
-        await _loadPosState(_generation);
+          'Đã đối soát hoàn hàng '+erpVndText(readback['returnAmount']))));
+        try{await _loadPosState(generation);}
+        catch(_){if(current())setState(()=>
+          _posError='Hoàn hàng đã xác minh nhưng chưa tải lại được số liệu ca.');}
+      }else{
+        setState(()=>_posError=failure??
+          'Chưa đối soát được hoàn tiền từ máy chủ. Mở lịch sử để kiểm tra trước khi thử lại.');
       }
-    }on ErpApiError catch(e){if(mounted)setState(()=>_posError=e.message);}
-    catch(_){if(mounted)setState(()=>_posError='Chưa xác minh hoàn hàng. Cần đối chiếu giao dịch trước khi thử lại.');}
-    finally{if(mounted)setState(()=>_busyAction=false);}
+    }
+    if(current())setState(()=>_busyAction=false);
+  }
+
+
+  /// One posted partial return per server-observed sequence. Payment, stock
+  /// and history are confirmed only by authoritative receipt readback.
+  Future<void> _returnPartialSale(Map<String,dynamic> receipt)async{
+    final branch=_branch,warehouse=_warehouse,shift=_shift,token=widget.session.token;
+    final checkoutId=receipt['id'];
+    if(branch==null||warehouse==null||shift==null||checkoutId is! String||
+      !_canConfigure||_busyAction)return;
+    final generation=_generation,shiftId=shift['id'],client=widget.client;
+    bool current()=>mounted&&generation==_generation&&_branch==branch&&
+      _warehouse==warehouse&&widget.session.token==token&&_shift?['id']==shiftId;
+    setState((){_busyAction=true;_posError=null;});
+    try{
+      final fresh=await client.posReceipt(token,branch,warehouse,checkoutId);
+      if(!current())return;
+      if(fresh['returnId']!=null||fresh['returnStatus']=='RETURNED'){
+        setState(()=>_posError='Phiếu này đã hoàn hết hàng.');
+        return;
+      }
+      final count=fresh['returnCount'];
+      if(count is! int||count<0||fresh['lines'] is! List){
+        setState(()=>_posError='Chưa xác minh được lịch sử hoàn hàng.');
+        return;
+      }
+      final available=(fresh['lines'] as List).whereType<Map>().where((line){
+        try{return erpRetailReturnThousandths(line['remainingQuantity'])>BigInt.zero;}
+        catch(_){return false;}
+      }).map((line)=>Map<String,dynamic>.from(line)).toList();
+      if(available.isEmpty){
+        setState(()=>_posError='Không còn số lượng hàng được trả.');
+        return;
+      }
+      var selected=0,invalid=false;
+      final quantity=TextEditingController(
+        text:available.first['remainingQuantity']?.toString()??'0');
+      Map<String,dynamic>? choice;
+      try{
+        choice=await showDialog<Map<String,dynamic>>(context:context,
+          builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
+            void submit(String method){
+              final value=quantity.text.trim();
+              try{
+                final actual=erpRetailReturnThousandths(value);
+                final remaining=erpRetailReturnThousandths(
+                  available[selected]['remainingQuantity']);
+                if(actual<=BigInt.zero||actual>remaining)
+                  throw const FormatException('Số lượng không hợp lệ');
+              }catch(_){refresh(()=>invalid=true);return;}
+              Navigator.pop(ctx,{'method':method,'lineNo':available[selected]['lineNo'],
+                'quantity':value});
+            }
+            return AlertDialog(
+              title:const Text('Hoàn một phần phiếu bán'),
+              content:SizedBox(width:400,child:Column(
+                mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,
+                children:[
+                  const Text('Chọn mặt hàng và số lượng thực trả. Máy chủ tính tiền hoàn từ giá gốc và nhập trả kho.'),
+                  const SizedBox(height:12),
+                  DropdownButtonFormField<int>(
+                    key:const ValueKey('pos-return-select-line'),
+                    isExpanded:true,initialValue:selected,
+                    decoration:const InputDecoration(labelText:'Mặt hàng trả',
+                      border:OutlineInputBorder()),
+                    items:List.generate(available.length,(i)=>DropdownMenuItem<int>(
+                      value:i,child:Text(available[i]['productName']?.toString()??'Mặt hàng',
+                        overflow:TextOverflow.ellipsis))),
+                    onChanged:(i){if(i!=null)refresh((){
+                      selected=i;invalid=false;
+                      quantity.text=available[i]['remainingQuantity']?.toString()??'0';
+                    });},
+                  ),
+                  const SizedBox(height:12),
+                  TextField(
+                    key:const ValueKey('pos-return-quantity'),
+                    controller:quantity,
+                    keyboardType:const TextInputType.numberWithOptions(decimal:true),
+                    decoration:InputDecoration(
+                      labelText:'Số lượng thực trả',
+                      helperText:'Còn có thể trả: ${available[selected]['remainingQuantity']}',
+                      border:const OutlineInputBorder()),
+                    onChanged:(_){if(invalid)refresh(()=>invalid=false);},
+                  ),
+                  if(invalid)const Padding(padding:EdgeInsets.only(top:8),
+                    child:Text('Nhập số lượng dương, không quá số lượng còn lại.',
+                      style:TextStyle(color:Colors.red))),
+                ])),
+              actions:[
+                TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),
+                TextButton(onPressed:()=>submit('BANK_TRANSFER'),
+                  child:const Text('Hoàn chuyển khoản')),
+                FilledButton(onPressed:()=>submit('CASH'),
+                  child:const Text('Hoàn tiền mặt')),
+              ],
+            );
+          }));
+      }finally{quantity.dispose();}
+      if(choice==null||!current())return;
+      final chosenLines=<Map<String,dynamic>>[{
+        'lineNo':choice['lineNo'],'quantity':choice['quantity'],
+      }];
+      final method=choice['method'];
+      final key=erpRetailPartialReturnKey(checkoutId,count);
+      String? failure;
+      try{
+        await client.posPartialReturn(token,{
+          'branchId':branch,'warehouseId':warehouse,'shiftId':shiftId,
+          'checkoutId':checkoutId,'refundMethod':method,
+          'expectedReturnCount':count,'lines':chosenLines,
+        },key:key);
+      }on ErpApiError catch(e){failure=e.message;}
+      catch(_){failure='Mất kết nối sau khi gửi hoàn hàng.';}
+      Map<String,dynamic>? readback;
+      try{readback=await client.posReceipt(token,branch,warehouse,checkoutId);}
+      catch(_){/* Timeout is not a refund success. */}
+      if(!current())return;
+      final verified=erpRetailPartialReturnReadbackMatches(readback,
+        checkoutId:checkoutId,actorId:widget.session.actorId,shiftId:shiftId,
+        refundMethod:method,expectedReturnCount:count,lines:chosenLines);
+      if(!verified||readback==null){
+        setState(()=>_posError=failure??
+          'Chưa đối soát được tiền hoàn. Mở lịch sử để kiểm tra, không hoàn lại khi chưa rõ.');
+        return;
+      }
+      final posted=(readback['partialReturns'] as List).whereType<Map>().firstWhere(
+        (r)=>r['sequence']==count+1);
+      final refundAmount=posted['amount'];
+      if(refundAmount is! String||BigInt.tryParse(refundAmount)==null){
+        setState(()=>_posError='Chưa xác minh được số tiền hoàn từ máy chủ.');
+        return;
+      }
+      setState((){_lastReceipt=readback;_posError=null;++_factsRevision;});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:Text('Hoàn ${erpVndText(refundAmount)} '+
+          (method=='CASH'?'tiền mặt':'chuyển khoản')+
+          ' đã được máy chủ xác nhận.')));
+      try{await _loadPosState(generation);}
+      catch(_){if(current())setState(()=>
+        _posError='Hoàn hàng đã xác minh nhưng chưa tải lại được số liệu ca.');}
+    }on ErpApiError catch(e){
+      if(current())setState(()=>_posError=e.message);
+    }catch(_){
+      if(current())setState(()=>_posError='Chưa tải được phiếu để hoàn từng phần.');
+    }finally{if(current())setState(()=>_busyAction=false);}
   }
 
   Future<void> _chooseWalkIn()async{
@@ -1231,10 +1524,17 @@ class _RetailPosWorkspaceState extends State<RetailPosWorkspace> {
               key:const ValueKey('pos-last-receipt'),
               onPressed:()=>_showReceipt(_lastReceipt!),icon:const Icon(Icons.receipt_long_outlined),
               label:const Text('Phiếu vừa bán')),
-            if(_lastReceipt!=null&&_lastReceipt!['returnId']==null&&_shift!=null)TextButton(
+            if(_lastReceipt!=null&&_lastReceipt!['returnId']==null&&
+                _lastReceipt!['returnStatus']!='PARTIAL'&&
+                _lastReceipt!['returnStatus']!='RETURNED'&&_shift!=null)TextButton(
               key:const ValueKey('pos-return-last'),
               onPressed:!_canConfigure?null:_returnLastSale,
-              child:const Text('Hoàn hàng')),
+              child:const Text('Hoàn toàn bộ')),
+            if(_lastReceipt?['lines'] is List&&_lastReceipt!['returnId']==null&&
+                _lastReceipt!['returnStatus']!='RETURNED'&&_shift!=null)TextButton(
+              key:const ValueKey('pos-partial-return-last'),
+              onPressed:!_canConfigure?null:()=>_returnPartialSale(_lastReceipt!),
+              child:const Text('Hoàn theo dòng')),
           ])),
         if(_posError!=null)Text(_posError!,style:TextStyle(color:palette.danger,fontSize:12)),
         if(_localBlocked&&!keyboardOpen)Wrap(spacing:6,children:[
