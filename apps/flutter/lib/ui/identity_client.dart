@@ -831,6 +831,10 @@ class ErpIdentityClient {
     required String key,
   })=>_request('POST','/v1/pos/returns',token:token,body:fields,
     revision:0,idempotencyKey:key);
+  Future<Map<String,dynamic>> posPartialReturn(String token,Map<String,dynamic> fields,{
+    required String key,
+  })=>_request('POST','/v1/pos/returns/partial',token:token,body:fields,
+    revision:0,idempotencyKey:key);
   Future<List<Map<String,dynamic>>> posCheckouts(String token,String branch,String warehouse)async{
     final q=Uri(queryParameters:{'branchId':branch,'warehouseId':warehouse}).query;
     final raw=await _request('GET','/v1/pos/checkouts?$q',token:token);
